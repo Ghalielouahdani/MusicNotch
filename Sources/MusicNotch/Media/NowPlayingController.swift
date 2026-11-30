@@ -237,7 +237,12 @@ final class NowPlayingController {
             case .spotify:
                 await ImageLoader.shared.image(for: track.artworkURL)
             case .appleMusic:
-                (try? await AppleScriptRunner.shared.run(PlayerScripts.musicArtwork))?.data.flatMap(NSImage.init(data:))
+                if let image = (try? await AppleScriptRunner.shared.run(PlayerScripts.musicArtwork))?.data.flatMap(NSImage.init(data:)) {
+                    image
+                } else {
+                    // Streamed songs come without artwork; look the cover up instead.
+                    await ImageLoader.shared.image(for: await MusicCatalog.artworkURL(for: track))
+                }
             }
             // The song may have changed while the artwork was loading.
             guard artworkTrackID == key else { return }

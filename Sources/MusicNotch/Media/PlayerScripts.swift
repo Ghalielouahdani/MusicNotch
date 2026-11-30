@@ -46,15 +46,21 @@ enum PlayerScripts {
         }
     }
 
+    /// A song streamed from Apple Music has no artwork here, but its library copy does.
     static let musicArtwork = """
         if application id "com.apple.Music" is not running then return missing value
         tell application id "com.apple.Music"
             with timeout of 3 seconds
+                set theTrack to current track
                 try
-                    return raw data of artwork 1 of current track
-                on error
-                    return missing value
+                    return raw data of artwork 1 of theTrack
                 end try
+                try
+                    set trackName to name of theTrack
+                    set trackArtist to artist of theTrack
+                    return raw data of artwork 1 of (first track of library playlist 1 whose name is trackName and artist is trackArtist)
+                end try
+                return missing value
             end timeout
         end tell
         """
