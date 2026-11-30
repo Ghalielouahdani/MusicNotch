@@ -134,14 +134,23 @@ enum MusicScripts {
                 try
                     duplicate theTrack to thePlaylist
                 on error errMsg number errNum
-                    -- A song streamed from Apple Music has to be in the library before it can go in a playlist.
-                    try
-                        duplicate theTrack to library playlist 1
-                    end try
+                    -- A song streamed from Apple Music has to be in the library before it can go
+                    -- in a playlist, and Music only accepts it into the library source itself.
                     set trackName to name of theTrack
                     set trackArtist to artist of theTrack
                     set libraryCopies to (tracks of library playlist 1 whose name is trackName and artist is trackArtist)
-                    if libraryCopies is {} then error errMsg number errNum
+                    if libraryCopies is {} then
+                        try
+                            duplicate theTrack to (first source whose kind is library)
+                        end try
+                        -- The copy can take a moment to show up.
+                        repeat 10 times
+                            set libraryCopies to (tracks of library playlist 1 whose name is trackName and artist is trackArtist)
+                            if libraryCopies is not {} then exit repeat
+                            delay 0.3
+                        end repeat
+                    end if
+                    if libraryCopies is {} then error "Music couldn't add this song to your library." number 9002
                     duplicate (item 1 of libraryCopies) to thePlaylist
                 end try
             end timeout
