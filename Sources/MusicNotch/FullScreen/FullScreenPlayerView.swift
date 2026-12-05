@@ -7,6 +7,7 @@ struct FullScreenPlayerView: View {
     let nowPlaying: NowPlayingController
     let pulse: AudioPulse
     let settings: AppSettings
+    let lyrics: LyricsController
     let close: () -> Void
 
     @State private var showsControls = true
@@ -18,63 +19,24 @@ struct FullScreenPlayerView: View {
     var body: some View {
         let track = nowPlaying.track
         GeometryReader { proxy in
-            let coverSide = min(proxy.size.height * 0.5, proxy.size.width * 0.42)
+            let showsLyrics = settings.lyricsInFullScreen && track != nil
+            let coverSide = showsLyrics
+                ? min(proxy.size.height * 0.44, proxy.size.width * 0.28)
+                : min(proxy.size.height * 0.5, proxy.size.width * 0.42)
             ZStack {
                 AlbumColorsBackground(colors: colors, animated: !reduceMotion)
 
-                VStack(spacing: 0) {
-                    Spacer(minLength: 0)
-                    ArtworkView(image: nowPlaying.artwork, cornerRadius: coverSide * 0.04)
-                        .frame(width: coverSide, height: coverSide)
-                        .shadow(color: .black.opacity(0.35), radius: 40, y: 18)
-                        .background {
-                            if showsGlow {
-                                CoverGlow(
-                                    pulse: pulse,
-                                    color: Color(nsColor: nowPlaying.accentColor ?? .white),
-                                    cornerRadius: coverSide * 0.04,
-                                    blur: 46,
-                                    restingOpacity: nowPlaying.isPlaying ? 0.15 : 0,
-                                    isPlaying: nowPlaying.isPlaying
-                                )
-                                .transition(.opacity)
-                            }
-                        }
-                        .animation(.easeOut(duration: 0.3), value: showsGlow)
-                        .scaleEffect(nowPlaying.isPlaying || track == nil ? 1 : 0.94)
-                        .animation(.spring(response: 0.5, dampingFraction: 0.85), value: nowPlaying.isPlaying)
-
-                    VStack(spacing: 6) {
-                        Text(track?.title ?? "Nothing playing")
-                            .font(.system(size: 30, weight: .bold))
-                            .foregroundStyle(.white)
-                        if let subtitle = subtitle(for: track) {
-                            Text(subtitle)
-                                .font(.system(size: 19, weight: .medium))
-                                .foregroundStyle(.white.opacity(0.7))
-                        }
+                HStack(spacing: 0) {
+                    player(track: track, coverSide: coverSide)
+                        .frame(maxWidth: .infinity)
+                    if showsLyrics {
+                        LyricsPanel(lyrics: lyrics, nowPlaying: nowPlaying)
+                            .frame(width: proxy.size.width * 0.46)
+                            .padding(.trailing, proxy.size.width * 0.04)
+                            .transition(.opacity.combined(with: .offset(x: 60)))
                     }
-                    .lineLimit(1)
-                    .shadow(color: .black.opacity(0.2), radius: 8, y: 2)
-                    .frame(maxWidth: coverSide * 1.6)
-                    .padding(.top, 36)
-
-                    // Always laid out, so the cover doesn't shift when controls come and go.
-                    VStack(spacing: 10) {
-                        if let playback = nowPlaying.playback {
-                            PlaybackScrubber(playback: playback, onSeek: nowPlaying.seek(to:))
-                        }
-                        PlaybackControls(nowPlaying: nowPlaying)
-                    }
-                    .frame(width: 340)
-                    .scaleEffect(1.25)
-                    .padding(.top, 40)
-                    .opacity(showsControls ? 1 : 0)
-                    .allowsHitTesting(showsControls)
-
-                    Spacer(minLength: 0)
                 }
-                .padding(.bottom, 20)
+                .animation(.spring(response: 0.55, dampingFraction: 0.88), value: showsLyrics)
             }
             .overlay(alignment: .topLeading) {
                 IconButton(symbol: "xmark", size: 14, help: "Exit Full Screen (Esc)", action: close)
@@ -84,19 +46,28 @@ struct FullScreenPlayerView: View {
                     .allowsHitTesting(showsControls)
             }
             .overlay(alignment: .topTrailing) {
-                if settings.glowWithMusic {
+                HStack(spacing: 4) {
                     IconButton(
-                        symbol: settings.glowInFullScreen ? "lightbulb.max.fill" : "lightbulb.slash",
+                        symbol: settings.lyricsInFullScreen ? "quote.bubble.fill" : "quote.bubble",
                         size: 14,
-                        help: settings.glowInFullScreen ? "Turn Off the Beat Light" : "Turn On the Beat Light"
+                        help: settings.lyricsInFullScreen ? "Hide Lyrics (L)" : "Show Lyrics (L)"
                     ) {
-                        settings.glowInFullScreen.toggle()
+                        settings.lyricsInFullScreen.toggle()
                     }
-                    .foregroundStyle(.white.opacity(0.8))
-                    .padding(28)
-                    .opacity(showsControls ? 1 : 0)
-                    .allowsHitTesting(showsControls)
+                    if settings.glowWithMusic {
+                        IconButton(
+                            symbol: settings.glowInFullScreen ? "lightbulb.max.fill" : "lightbulb.slash",
+                            size: 14,
+                            help: settings.glowInFullScreen ? "Turn Off the Beat Light" : "Turn On the Beat Light"
+                        ) {
+                            settings.glowInFullScreen.toggle()
+                        }
+                    }
                 }
+                .foregroundStyle(.white.opacity(0.8))
+                .padding(28)
+                .opacity(showsControls ? 1 : 0)
+                .allowsHitTesting(showsControls)
             }
         }
         .ignoresSafeArea()
@@ -106,6 +77,62 @@ struct FullScreenPlayerView: View {
         }
         .onAppear(perform: revealControls)
         .onDisappear { hideTask?.cancel() }
+    }
+
+    private func player(track: Track?, coverSide: CGFloat) -> some View {
+        VStack(spacing: 0) {
+            Spacer(minLength: 0)
+            ArtworkView(image: nowPlaying.artwork, cornerRadius: coverSide * 0.04)
+                .frame(width: coverSide, height: coverSide)
+                .shadow(color: .black.opacity(0.35), radius: 40, y: 18)
+                .background {
+                    if showsGlow {
+                        CoverGlow(
+                            pulse: pulse,
+                            color: Color(nsColor: nowPlaying.accentColor ?? .white),
+                            cornerRadius: coverSide * 0.04,
+                            blur: 46,
+                            restingOpacity: nowPlaying.isPlaying ? 0.15 : 0,
+                            isPlaying: nowPlaying.isPlaying
+                        )
+                        .transition(.opacity)
+                    }
+                }
+                .animation(.easeOut(duration: 0.3), value: showsGlow)
+                .scaleEffect(nowPlaying.isPlaying || track == nil ? 1 : 0.94)
+                .animation(.spring(response: 0.5, dampingFraction: 0.85), value: nowPlaying.isPlaying)
+
+            VStack(spacing: 6) {
+                Text(track?.title ?? "Nothing playing")
+                    .font(.system(size: 30, weight: .bold))
+                    .foregroundStyle(.white)
+                if let subtitle = subtitle(for: track) {
+                    Text(subtitle)
+                        .font(.system(size: 19, weight: .medium))
+                        .foregroundStyle(.white.opacity(0.7))
+                }
+            }
+            .lineLimit(1)
+            .shadow(color: .black.opacity(0.2), radius: 8, y: 2)
+            .frame(maxWidth: max(coverSide * 1.6, 440))
+            .padding(.top, 36)
+
+            // Always laid out, so the cover doesn't shift when controls come and go.
+            VStack(spacing: 10) {
+                if let playback = nowPlaying.playback {
+                    PlaybackScrubber(playback: playback, onSeek: nowPlaying.seek(to:))
+                }
+                PlaybackControls(nowPlaying: nowPlaying)
+            }
+            .frame(width: 340)
+            .scaleEffect(1.25)
+            .padding(.top, 40)
+            .opacity(showsControls ? 1 : 0)
+            .allowsHitTesting(showsControls)
+
+            Spacer(minLength: 0)
+        }
+        .padding(.bottom, 20)
     }
 
     private var showsGlow: Bool {

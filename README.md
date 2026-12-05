@@ -30,6 +30,10 @@
   faint, slowly flowing wash of the cover's colors. MusicNotch hears only
   Spotify or Music, and only while it's open. macOS asks once; nothing is recorded. Turn it
   off in Settings, or just in full screen with the lightbulb button.
+- **Lyrics in full screen.** The full-screen player shows the song's lyrics beside the cover,
+  following along and lighting up the line being sung. Click a line to jump there. Show or
+  hide them with the speech-bubble button or the L key. Lyrics come from
+  [LRCLIB](https://lrclib.net), so the song's title and artist are sent there.
 - **Shuffle, repeat and volume.** Shuffle and repeat sit on either side of the controls and light
   up in the player's color when on. In Apple Music, a second click on repeat repeats just the song. The speaker on the right fills with the volume level: hover it to slide out a volume
   slider, or click it to mute.

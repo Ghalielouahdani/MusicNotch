@@ -5,6 +5,7 @@ import SwiftUI
 private final class FullScreenWindow: NSWindow {
     var onClose: () -> Void = {}
     var onPlayPause: () -> Void = {}
+    var onToggleLyrics: () -> Void = {}
 
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { true }
@@ -15,6 +16,8 @@ private final class FullScreenWindow: NSWindow {
     override func keyDown(with event: NSEvent) {
         if event.charactersIgnoringModifiers == " " {
             onPlayPause()
+        } else if event.charactersIgnoringModifiers?.lowercased() == "l", event.modifierFlags.isDisjoint(with: [.command, .option, .control]) {
+            onToggleLyrics()
         } else {
             super.keyDown(with: event)
         }
@@ -35,6 +38,7 @@ final class FullScreenWindowController {
     private let nowPlaying: NowPlayingController
     private let pulse: AudioPulse
     private let settings: AppSettings
+    private let lyrics = LyricsController()
     private var window: FullScreenWindow?
 
     var onOpen: () -> Void = {}
@@ -66,7 +70,8 @@ final class FullScreenWindowController {
         window.hasShadow = false
         window.onClose = { [weak self] in self?.close() }
         window.onPlayPause = { [weak self] in self?.nowPlaying.togglePlayPause() }
-        window.contentView = NSHostingView(rootView: FullScreenPlayerView(nowPlaying: nowPlaying, pulse: pulse, settings: settings) { [weak self] in
+        window.onToggleLyrics = { [weak self] in self?.settings.lyricsInFullScreen.toggle() }
+        window.contentView = NSHostingView(rootView: FullScreenPlayerView(nowPlaying: nowPlaying, pulse: pulse, settings: settings, lyrics: lyrics) { [weak self] in
             self?.close()
         })
         window.setFrame(screen.frame, display: false)
