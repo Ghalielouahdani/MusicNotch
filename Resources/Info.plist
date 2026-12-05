@@ -30,5 +30,7 @@
 	<true/>
 	<key>NSAppleEventsUsageDescription</key>
 	<string>MusicNotch reads what is playing in Spotify and Music, controls playback, and adds songs to your Music playlists.</string>
+	<key>NSAudioCaptureUsageDescription</key>
+	<string>MusicNotch listens to Spotify and Music while it's open so the cover can light up with the beat. Nothing is recorded.</string>
 </dict>
 </plist>

@@ -5,6 +5,7 @@ struct OpenNotchView: View {
     let model: NotchViewModel
     let nowPlaying: NowPlayingController
     let playlists: PlaylistsController
+    let pulse: AudioPulse
     let actions: NotchActions
 
     var body: some View {
@@ -12,6 +13,8 @@ struct OpenNotchView: View {
             NotchHeader(
                 source: nowPlaying.track?.source,
                 notice: playlists.notice,
+                isSearching: model.isSearching,
+                toggleSearch: searchAction,
                 openFullScreen: nowPlaying.track == nil ? nil : actions.openFullScreen,
                 openSettings: actions.openSettings
             )
@@ -19,14 +22,38 @@ struct OpenNotchView: View {
                 .padding(.horizontal, 30)
 
             HStack(alignment: .top, spacing: 22) {
-                NowPlayingSection(nowPlaying: nowPlaying, openPlayer: actions.openPlayer)
+                NowPlayingSection(nowPlaying: nowPlaying, pulse: pulse, openPlayer: actions.openPlayer)
                     .frame(width: 314)
-                PlaylistSection(playlists: playlists, track: nowPlaying.track, isPlaying: nowPlaying.isPlaying, actions: actions)
+                PlaylistSection(model: model, playlists: playlists, track: nowPlaying.track, isPlaying: nowPlaying.isPlaying, actions: actions)
             }
             .padding(.top, 10)
             .padding(.horizontal, 30)
             .padding(.bottom, 18)
             .frame(maxHeight: .infinity, alignment: .top)
+        }
+        .background {
+            NotchAlbumBackground(
+                palette: nowPlaying.palette,
+                blackBand: model.notchSize.height / model.openSize.height
+            )
+        }
+    }
+
+    private var searchAction: (() -> Void)? {
+        guard playlists.phase == .ready else { return nil }
+        return { toggleSearch() }
+    }
+
+    private func toggleSearch() {
+        withAnimation(.spring(response: 0.3, dampingFraction: 1)) {
+            if model.isSearching {
+                model.isSearching = false
+                model.searchQuery = ""
+            } else {
+                // Search lives over the playlists, so leave a playlist's songs first.
+                if playlists.openPlaylist != nil { playlists.closeSongs() }
+                model.isSearching = true
+            }
         }
     }
 }
@@ -36,6 +63,9 @@ struct OpenNotchView: View {
 private struct NotchHeader: View {
     let source: MusicSource?
     let notice: PlaylistsController.Notice?
+    let isSearching: Bool
+    /// Nil while there are no playlists to search.
+    let toggleSearch: (() -> Void)?
     let openFullScreen: (() -> Void)?
     let openSettings: () -> Void
 
@@ -55,7 +85,7 @@ private struct NotchHeader: View {
                         .id(notice.id)
                         .transition(.opacity.combined(with: .offset(y: 4)))
                 } else {
-                    Text("Add to Playlist")
+                    SearchPlaylistsButton(isSearching: isSearching, action: toggleSearch)
                         .transition(.opacity)
                 }
             }
@@ -70,6 +100,37 @@ private struct NotchHeader: View {
         }
         .font(.system(size: 11, weight: .semibold))
         .foregroundStyle(.white.opacity(0.5))
+    }
+}
+
+/// "Add to Playlist" in the header, which opens a search over the playlists.
+private struct SearchPlaylistsButton: View {
+    let isSearching: Bool
+    let action: (() -> Void)?
+
+    @State private var isHovering = false
+
+    var body: some View {
+        let isLit = (isHovering && action != nil) || isSearching
+        Button { action?() } label: {
+            HStack(spacing: 5) {
+                Image(systemName: isSearching ? "xmark" : "magnifyingglass")
+                    .font(.system(size: 9.5, weight: .bold))
+                    .contentTransition(.symbolEffect(.replace))
+                Text("Add to Playlist")
+            }
+            .foregroundStyle(.white.opacity(isLit ? 0.9 : 0.5))
+            .padding(.horizontal, 8)
+            .padding(.vertical, 4)
+            .background(Capsule().fill(.white.opacity(isLit ? 0.1 : 0)))
+            .contentShape(Capsule())
+        }
+        .buttonStyle(PressableStyle(scale: 0.96))
+        .disabled(action == nil)
+        .onHover { isHovering = $0 }
+        .animation(.easeOut(duration: 0.12), value: isLit)
+        .help(isSearching ? "Close Search (Esc)" : "Search Playlists")
+        .accessibilityLabel(isSearching ? "Close Playlist Search" : "Search Playlists")
     }
 }
 
@@ -100,6 +161,7 @@ private struct NoticeLabel: View {
 
 struct NowPlayingSection: View {
     let nowPlaying: NowPlayingController
+    let pulse: AudioPulse
     let openPlayer: () -> Void
 
     var body: some View {
@@ -108,10 +170,19 @@ struct NowPlayingSection: View {
             Button(action: openPlayer) {
                 ArtworkView(image: nowPlaying.artwork, cornerRadius: 12)
                     .frame(width: 96, height: 96)
+                    .background {
+                        CoverGlow(
+                            pulse: pulse,
+                            color: Color(nsColor: nowPlaying.accentColor ?? .black),
+                            cornerRadius: 12,
+                            blur: 12,
+                            restingOpacity: nowPlaying.isPlaying ? 0.5 : 0,
+                            isPlaying: nowPlaying.isPlaying
+                        )
+                        .offset(y: 4)
+                    }
                     // Like Music: the cover rests a little smaller while paused.
                     .scaleEffect(nowPlaying.isPlaying || track == nil ? 1 : 0.93)
-                    .shadow(color: Color(nsColor: nowPlaying.accentColor ?? .black).opacity(nowPlaying.isPlaying ? 0.35 : 0),
-                            radius: 16, y: 4)
                     .animation(.spring(response: 0.45, dampingFraction: 0.82), value: nowPlaying.isPlaying)
             }
             .buttonStyle(PressableStyle(scale: 0.96))
@@ -421,6 +492,7 @@ struct PlaybackScrubber: View {
 // MARK: Playlists
 
 struct PlaylistSection: View {
+    @Bindable var model: NotchViewModel
     let playlists: PlaylistsController
     let track: Track?
     let isPlaying: Bool
@@ -461,7 +533,15 @@ struct PlaylistSection: View {
                         )
                         .transition(reduceMotion ? .opacity : .move(edge: .trailing).combined(with: .opacity))
                     } else {
-                        PlaylistList(playlists: playlists, track: track, isPlaying: isPlaying, navigate: navigate)
+                        PlaylistList(
+                            playlists: playlists,
+                            track: track,
+                            isPlaying: isPlaying,
+                            isSearching: model.isSearching,
+                            query: $model.searchQuery,
+                            closeSearch: closeSearch,
+                            navigate: navigate
+                        )
                             .transition(reduceMotion ? .opacity : .move(edge: .leading).combined(with: .opacity))
                     }
                 }
@@ -474,6 +554,13 @@ struct PlaylistSection: View {
     private func navigate(_ change: () -> Void) {
         withAnimation(reduceMotion ? .easeOut(duration: 0.15) : .spring(response: 0.36, dampingFraction: 1), change)
     }
+
+    private func closeSearch() {
+        withAnimation(.spring(response: 0.3, dampingFraction: 1)) {
+            model.isSearching = false
+            model.searchQuery = ""
+        }
+    }
 }
 
 private struct ScrollEdges: Equatable {
@@ -485,12 +572,52 @@ private struct PlaylistList: View {
     let playlists: PlaylistsController
     let track: Track?
     let isPlaying: Bool
+    let isSearching: Bool
+    @Binding var query: String
+    let closeSearch: () -> Void
     let navigate: (() -> Void) -> Void
 
     var body: some View {
+        let shown = shownPlaylists
+        VStack(spacing: 4) {
+            if isSearching {
+                PlaylistSearchField(query: $query, onSubmit: addToTopMatch, onClose: closeSearch)
+                    .transition(.move(edge: .top).combined(with: .opacity))
+            }
+            if shown.isEmpty, isSearching {
+                Text("No playlist matches “\(trimmedQuery)”")
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(.white.opacity(0.45))
+                    .lineLimit(1)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .transition(.opacity)
+            } else {
+                rows(shown)
+            }
+        }
+    }
+
+    private var trimmedQuery: String {
+        query.trimmingCharacters(in: .whitespaces)
+    }
+
+    /// Every playlist, or those whose name contains the search, ignoring case and accents.
+    private var shownPlaylists: [Playlist] {
+        guard isSearching, !trimmedQuery.isEmpty else { return playlists.playlists }
+        return playlists.playlists.filter { $0.name.localizedStandardContains(trimmedQuery) }
+    }
+
+    /// Return adds the song to the best match, unless it's already there.
+    private func addToTopMatch() {
+        guard !trimmedQuery.isEmpty, let track, let playlist = shownPlaylists.first,
+              !playlists.containing.contains(playlist.id) else { return }
+        playlists.toggle(playlist, for: track)
+    }
+
+    private func rows(_ shown: [Playlist]) -> some View {
         EdgeFadingScroll {
             VStack(spacing: 2) {
-                ForEach(playlists.playlists) { playlist in
+                ForEach(shown) { playlist in
                     let source = track?.source ?? .spotify
                     let isPlayingFrom = playlists.playingPlaylistID == playlist.id
                     PlaylistRow(
@@ -517,6 +644,59 @@ private struct PlaylistList: View {
                     )
                 }
             }
+        }
+    }
+}
+
+/// The search box over the playlists. Return adds the song to the top match,
+/// Esc closes it.
+private struct PlaylistSearchField: View {
+    @Binding var query: String
+    let onSubmit: () -> Void
+    let onClose: () -> Void
+
+    @FocusState private var isFocused: Bool
+    @Environment(\.isSnapshot) private var isSnapshot
+
+    var body: some View {
+        HStack(spacing: 6) {
+            Image(systemName: "magnifyingglass")
+                .font(.system(size: 10.5, weight: .semibold))
+                .foregroundStyle(.white.opacity(0.5))
+            if isSnapshot {
+                // Still images can't contain AppKit views.
+                Text(query.isEmpty ? "Search playlists" : query)
+                    .foregroundStyle(.white.opacity(query.isEmpty ? 0.35 : 1))
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            } else {
+                TextField("Search playlists", text: $query, prompt: Text("Search playlists").foregroundStyle(.white.opacity(0.35)))
+                    .textFieldStyle(.plain)
+                    .foregroundStyle(.white)
+                    .focused($isFocused)
+                    .onSubmit(onSubmit)
+                    .onExitCommand(perform: onClose)
+            }
+            if !query.isEmpty {
+                Button { query = "" } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .font(.system(size: 11))
+                        .foregroundStyle(.white.opacity(0.45))
+                        .contentShape(Circle())
+                }
+                .buttonStyle(PressableStyle())
+                .help("Clear")
+                .transition(.opacity)
+            }
+        }
+        .font(.system(size: 12, weight: .medium))
+        .padding(.horizontal, 9)
+        .frame(height: 26)
+        .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(.white.opacity(0.08)))
+        .animation(.easeOut(duration: 0.12), value: query.isEmpty)
+        .task {
+            // The panel becomes key a moment after the field appears.
+            try? await Task.sleep(for: .milliseconds(60))
+            isFocused = true
         }
     }
 }

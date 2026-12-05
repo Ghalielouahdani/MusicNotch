@@ -43,6 +43,10 @@ final class NotchViewModel {
     var state: State = .closed
     var geometry: NotchGeometry
 
+    /// The playlist search field is showing; only then does the notch take typing.
+    var isSearching = false
+    var searchQuery = ""
+
     private let nowPlaying: NowPlayingController
     private let settings: AppSettings
 

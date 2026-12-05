@@ -1,7 +1,9 @@
 import AppKit
 import SwiftUI
 
-/// A borderless panel that floats over the menu bar and never takes focus.
+/// A borderless panel that floats over the menu bar and takes focus only while
+/// the playlist search is open. Being non-activating, it gets the typing without
+/// pulling the app in front of the one you're using.
 @MainActor
 final class NotchPanel: NSPanel {
     init() {
@@ -24,7 +26,9 @@ final class NotchPanel: NSPanel {
         ignoresMouseEvents = true
     }
 
-    override var canBecomeKey: Bool { false }
+    var acceptsTyping = false
+
+    override var canBecomeKey: Bool { acceptsTyping }
     override var canBecomeMain: Bool { false }
 }
 
@@ -82,15 +86,40 @@ final class NotchWindowController {
         })
 
         if pinnedOpen { open() }
+        observeSearch()
     }
 
     func close() {
         guard model.state != .closed, !pinnedOpen else { return }
         dwellTask?.cancel()
         stopTracking()
+        model.isSearching = false
+        model.searchQuery = ""
         panel.ignoresMouseEvents = true
         setState(.closed)
         onClose?()
+    }
+
+    // MARK: Search
+
+    private func observeSearch() {
+        withObservationTracking {
+            _ = model.isSearching
+        } onChange: { [weak self] in
+            Task { @MainActor [weak self] in
+                self?.searchChanged()
+                self?.observeSearch()
+            }
+        }
+    }
+
+    private func searchChanged() {
+        panel.acceptsTyping = model.isSearching
+        if model.isSearching {
+            panel.makeKey()
+        } else if panel.isKeyWindow {
+            panel.resignKey()
+        }
     }
 
     // MARK: Layout

@@ -7,9 +7,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private let settings = AppSettings()
     private let spotifyAuth = SpotifyAuth()
     private let nowPlaying = NowPlayingController()
+    private let audioPulse = AudioPulse()
     private lazy var playlists = PlaylistsController(spotifyAuth: spotifyAuth)
     private lazy var contributions = ContributionsController(auth: spotifyAuth)
-    private lazy var fullScreen = FullScreenWindowController(nowPlaying: nowPlaying)
+    private lazy var fullScreen = FullScreenWindowController(nowPlaying: nowPlaying, pulse: audioPulse, settings: settings)
 
     private var notch: NotchWindowController?
     private var notchIsOpen = false
@@ -23,7 +24,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         guard let screen = NotchGeometry.preferredScreen else { return }
         let model = NotchViewModel(geometry: NotchGeometry(screen: screen), nowPlaying: nowPlaying, settings: settings)
-        let root = NotchRootView(model: model, nowPlaying: nowPlaying, playlists: playlists, actions: notchActions)
+        let root = NotchRootView(model: model, nowPlaying: nowPlaying, playlists: playlists, pulse: audioPulse, actions: notchActions)
         let controller = NotchWindowController(
             model: model,
             rootView: root,
@@ -45,6 +46,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         updateStatusItem()
         observeChanges()
+        observeAudioPulse()
 
         if !UserDefaults.standard.bool(forKey: "hasLaunchedBefore") {
             UserDefaults.standard.set(true, forKey: "hasLaunchedBefore")
@@ -86,9 +88,33 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         updateLiveUpdates()
     }
 
-    /// Keeps the position fresh while anything showing it is on screen.
+    /// Keeps the position fresh, and the cover's light following the music, while
+    /// anything showing them is on screen.
     private func updateLiveUpdates() {
         nowPlaying.setLiveUpdates(notchIsOpen || fullScreenIsOpen)
+        updateAudioPulse()
+    }
+
+    /// Listens only while the cover is visible and the song is playing, so the tap
+    /// costs nothing the rest of the time.
+    private func updateAudioPulse() {
+        let isVisible = notchIsOpen || (fullScreenIsOpen && settings.glowInFullScreen)
+        let source = isVisible && settings.glowWithMusic && nowPlaying.isPlaying ? nowPlaying.track?.source : nil
+        audioPulse.listen(to: source)
+    }
+
+    private func observeAudioPulse() {
+        withObservationTracking {
+            _ = nowPlaying.isPlaying
+            _ = nowPlaying.track?.source
+            _ = settings.glowWithMusic
+            _ = settings.glowInFullScreen
+        } onChange: { [weak self] in
+            Task { @MainActor [weak self] in
+                self?.updateAudioPulse()
+                self?.observeAudioPulse()
+            }
+        }
     }
 
     @objc private func toggleFullScreen() {

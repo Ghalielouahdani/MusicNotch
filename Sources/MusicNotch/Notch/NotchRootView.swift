@@ -49,6 +49,7 @@ struct NotchRootView: View {
     let model: NotchViewModel
     let nowPlaying: NowPlayingController
     let playlists: PlaylistsController
+    let pulse: AudioPulse
     let actions: NotchActions
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -74,7 +75,7 @@ struct NotchRootView: View {
     private var content: some View {
         ZStack(alignment: .top) {
             if model.state == .open {
-                OpenNotchView(model: model, nowPlaying: nowPlaying, playlists: playlists, actions: actions)
+                OpenNotchView(model: model, nowPlaying: nowPlaying, playlists: playlists, pulse: pulse, actions: actions)
                     .frame(width: model.openSize.width, height: model.openSize.height)
                     .transition(.materialize(reduceMotion: reduceMotion))
             } else if model.showsActivity {

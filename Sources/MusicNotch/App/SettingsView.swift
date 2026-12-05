@@ -28,10 +28,19 @@ struct SettingsView: View {
                     .symbolRenderingMode(.multicolor)
             }
 
-            Section("General") {
+            Section {
                 Toggle("Show the playing song beside the notch", isOn: $settings.showSongBesideNotch)
+                Toggle("Light up the cover with the beat", isOn: $settings.glowWithMusic)
                 Toggle("Show menu bar icon", isOn: $settings.showMenuBarIcon)
                 LaunchAtLoginToggle()
+            } header: {
+                Text("General")
+            } footer: {
+                if settings.glowWithMusic {
+                    Text("To follow the beat, MusicNotch listens to Spotify or Music while it's open. macOS asks once. Nothing is recorded or sent anywhere.")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                }
             }
 
             Section {

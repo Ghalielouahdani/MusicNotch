@@ -25,6 +25,11 @@
   and use the back arrow to return to your playlists. In Spotify, hover a song and press the
   queue button next to its length to add it to your queue (Apple Music doesn't let other apps
   reach Up Next).
+- **Lights up with the beat.** While the notch or the full-screen player is open, the glow
+  around the cover swells with each drum hit and fades back out, and the notch takes on a
+  faint, slowly flowing wash of the cover's colors. MusicNotch hears only
+  Spotify or Music, and only while it's open. macOS asks once; nothing is recorded. Turn it
+  off in Settings, or just in full screen with the lightbulb button.
 - **Shuffle, repeat and volume.** Shuffle and repeat sit on either side of the controls and light
   up in the player's color when on. In Apple Music, a second click on repeat repeats just the song. The speaker on the right fills with the volume level: hover it to slide out a volume
   slider, or click it to mute.
@@ -32,6 +37,8 @@
   song; checkmarks show where it already is. Click a checked one to take it back out.
   Click a playlist's name instead to see its songs without adding anything.
   *Liked Songs* (Spotify) and *Favorite Songs* (Apple Music) are always at the top.
+- **Search your playlists.** Click *Add to Playlist* at the top to search them by name. Press
+  Return to add the song to the top match, or Esc to close the search.
 - **Spotify contributions.** A GitHub-style graph of the last year: one square per day, greener
   the more songs you added to your playlists or liked. Click a day to see what you added.
 - **Stays out of the way.** No Dock icon, never takes keyboard focus, and closes as soon as

@@ -37,8 +37,12 @@ enum SnapshotRenderer {
             )
             let model = NotchViewModel(geometry: geometry, nowPlaying: nowPlaying, settings: settings)
             model.state = state
+            if name == "open-search" {
+                model.isSearching = true
+                model.searchQuery = "night"
+            }
 
-            let view = NotchRootView(model: model, nowPlaying: nowPlaying, playlists: playlists, actions: NotchActions())
+            let view = NotchRootView(model: model, nowPlaying: nowPlaying, playlists: playlists, pulse: AudioPulse(), actions: NotchActions())
                 .frame(width: 720, height: 230)
                 .background(
                     LinearGradient(colors: [Color(white: 0.92), Color(white: 0.78)], startPoint: .top, endPoint: .bottom)
@@ -103,6 +107,7 @@ enum SnapshotRenderer {
             }
             controller.showSongsPreview(of: controller.playlists[1], songs: songs, source: .spotify)
         }),
+        ("open-search", .open, { _ in }),
         ("closed-playing", .closed, { _ in }),
         ("peek", .peek, { _ in }),
     ]

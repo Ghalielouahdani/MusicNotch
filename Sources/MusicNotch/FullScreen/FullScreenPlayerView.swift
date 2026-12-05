@@ -5,6 +5,8 @@ import SwiftUI
 /// Controls appear while the pointer moves and fade away, with the pointer, once it rests.
 struct FullScreenPlayerView: View {
     let nowPlaying: NowPlayingController
+    let pulse: AudioPulse
+    let settings: AppSettings
     let close: () -> Void
 
     @State private var showsControls = true
@@ -24,8 +26,22 @@ struct FullScreenPlayerView: View {
                     Spacer(minLength: 0)
                     ArtworkView(image: nowPlaying.artwork, cornerRadius: coverSide * 0.04)
                         .frame(width: coverSide, height: coverSide)
-                        .scaleEffect(nowPlaying.isPlaying || track == nil ? 1 : 0.94)
                         .shadow(color: .black.opacity(0.35), radius: 40, y: 18)
+                        .background {
+                            if showsGlow {
+                                CoverGlow(
+                                    pulse: pulse,
+                                    color: Color(nsColor: nowPlaying.accentColor ?? .white),
+                                    cornerRadius: coverSide * 0.04,
+                                    blur: 46,
+                                    restingOpacity: nowPlaying.isPlaying ? 0.15 : 0,
+                                    isPlaying: nowPlaying.isPlaying
+                                )
+                                .transition(.opacity)
+                            }
+                        }
+                        .animation(.easeOut(duration: 0.3), value: showsGlow)
+                        .scaleEffect(nowPlaying.isPlaying || track == nil ? 1 : 0.94)
                         .animation(.spring(response: 0.5, dampingFraction: 0.85), value: nowPlaying.isPlaying)
 
                     VStack(spacing: 6) {
@@ -67,6 +83,21 @@ struct FullScreenPlayerView: View {
                     .opacity(showsControls ? 1 : 0)
                     .allowsHitTesting(showsControls)
             }
+            .overlay(alignment: .topTrailing) {
+                if settings.glowWithMusic {
+                    IconButton(
+                        symbol: settings.glowInFullScreen ? "lightbulb.max.fill" : "lightbulb.slash",
+                        size: 14,
+                        help: settings.glowInFullScreen ? "Turn Off the Beat Light" : "Turn On the Beat Light"
+                    ) {
+                        settings.glowInFullScreen.toggle()
+                    }
+                    .foregroundStyle(.white.opacity(0.8))
+                    .padding(28)
+                    .opacity(showsControls ? 1 : 0)
+                    .allowsHitTesting(showsControls)
+                }
+            }
         }
         .ignoresSafeArea()
         .animation(.easeOut(duration: 0.3), value: showsControls)
@@ -75,6 +106,10 @@ struct FullScreenPlayerView: View {
         }
         .onAppear(perform: revealControls)
         .onDisappear { hideTask?.cancel() }
+    }
+
+    private var showsGlow: Bool {
+        settings.glowWithMusic && settings.glowInFullScreen
     }
 
     private var colors: [Color] {
@@ -100,76 +135,5 @@ struct FullScreenPlayerView: View {
             showsControls = false
             NSCursor.setHiddenUntilMouseMoves(true)
         }
-    }
-}
-
-/// A 4×4 mesh of the album's colors that flows like liquid: inner points swirl on
-/// out-of-step loops, edge points slide along their edge, and each spot slowly blends
-/// toward a neighboring color, so nothing repeats in an obvious way.
-private struct AlbumColorsBackground: View {
-    let colors: [Color]
-    let animated: Bool
-
-    var body: some View {
-        ZStack {
-            mesh
-                .id(colors)
-                .transition(.opacity)
-            // Keeps white text readable on light covers.
-            LinearGradient(colors: [.black.opacity(0.08), .black.opacity(0.32)], startPoint: .top, endPoint: .bottom)
-        }
-        // A new song's colors melt in rather than cut.
-        .animation(.easeInOut(duration: 1.4), value: colors)
-        .ignoresSafeArea()
-    }
-
-    private var mesh: some View {
-        TimelineView(.animation(paused: !animated)) { context in
-            let t = animated ? context.date.timeIntervalSinceReferenceDate : 0
-            MeshGradient(
-                width: Self.side, height: Self.side,
-                points: Self.points(at: t),
-                colors: colors(at: t),
-                smoothsColors: true
-            )
-        }
-    }
-
-    private static let side = 4
-
-    /// Sixteen spots from four colors, spread so no color sits next to itself, each
-    /// drifting toward the next color and back.
-    private func colors(at t: TimeInterval) -> [Color] {
-        let palette = (0..<4).map { colors[$0 % colors.count] }
-        return (0..<(Self.side * Self.side)).map { index in
-            let row = index / Self.side, column = index % Self.side
-            let base = (row + column * 2) % 4
-            let blend = (sin(t * 2 * .pi / (9 + Double(index % 5) * 1.7) + Double(index) * 1.9) + 1) / 2
-            return palette[base].mix(with: palette[(base + 1) % 4], by: blend * 0.7)
-        }
-    }
-
-    private static func points(at t: TimeInterval) -> [SIMD2<Float>] {
-        let last = side - 1
-        let step = 1 / Double(last)
-        // Two waves at unrelated speeds make a swirl instead of a back-and-forth.
-        func swirl(_ seed: Double, _ amount: Double) -> Double {
-            amount * (0.65 * sin(t * 2 * .pi / (7 + seed.truncatingRemainder(dividingBy: 5)) + seed)
-                    + 0.35 * sin(t * 2 * .pi / (3.1 + seed.truncatingRemainder(dividingBy: 2.3)) + seed * 2.7))
-        }
-        var points: [SIMD2<Float>] = []
-        for row in 0...last {
-            for column in 0...last {
-                let seed = Double(row * side + column) * 1.37 + 0.5
-                var x = Double(column) * step, y = Double(row) * step
-                let onVerticalEdge = column == 0 || column == last
-                let onHorizontalEdge = row == 0 || row == last
-                // Corners stay pinned so the screen edges are always covered.
-                if !onVerticalEdge { x += swirl(seed, step * 0.42) }
-                if !onHorizontalEdge { y += swirl(seed + 3.3, step * 0.42) }
-                points.append([Float(x), Float(y)])
-            }
-        }
-        return points
     }
 }

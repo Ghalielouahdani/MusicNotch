@@ -33,6 +33,8 @@ private final class FullScreenWindow: NSWindow {
 @MainActor
 final class FullScreenWindowController {
     private let nowPlaying: NowPlayingController
+    private let pulse: AudioPulse
+    private let settings: AppSettings
     private var window: FullScreenWindow?
 
     var onOpen: () -> Void = {}
@@ -40,8 +42,10 @@ final class FullScreenWindowController {
 
     var isOpen: Bool { window != nil }
 
-    init(nowPlaying: NowPlayingController) {
+    init(nowPlaying: NowPlayingController, pulse: AudioPulse, settings: AppSettings) {
         self.nowPlaying = nowPlaying
+        self.pulse = pulse
+        self.settings = settings
     }
 
     func toggle() {
@@ -62,7 +66,7 @@ final class FullScreenWindowController {
         window.hasShadow = false
         window.onClose = { [weak self] in self?.close() }
         window.onPlayPause = { [weak self] in self?.nowPlaying.togglePlayPause() }
-        window.contentView = NSHostingView(rootView: FullScreenPlayerView(nowPlaying: nowPlaying) { [weak self] in
+        window.contentView = NSHostingView(rootView: FullScreenPlayerView(nowPlaying: nowPlaying, pulse: pulse, settings: settings) { [weak self] in
             self?.close()
         })
         window.setFrame(screen.frame, display: false)
