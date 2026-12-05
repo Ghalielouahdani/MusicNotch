@@ -218,7 +218,7 @@ struct NowPlayingSection: View {
                 ? "Play something in Spotify or Music"
                 : "Allow MusicNotch in Privacy & Security › Automation"
         }
-        return track.artist.isEmpty ? track.album : track.artist
+        return nowPlaying.artistName.isEmpty ? track.album : nowPlaying.artistName
     }
 }
 

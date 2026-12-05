@@ -20,6 +20,19 @@ final class NowPlayingController {
     var track: Track? { playback?.track }
     var isPlaying: Bool { playback?.isPlaying == true }
 
+    /// Every artist on the playing song. Spotify's scripting only names the main one,
+    /// so the featured artists come from `artistLookup` once it answers.
+    var artistName: String {
+        guard let track else { return "" }
+        if let resolved = resolvedArtists, resolved.key == Self.artistKey(for: track) { return resolved.names }
+        return track.artist
+    }
+
+    /// Finds every artist on a song, or nil when it can't tell. Set by the app.
+    @ObservationIgnored var artistLookup: ((Track) async -> [String]?)?
+
+    private var resolvedArtists: (key: String, names: String)?
+
     @ObservationIgnored private var refreshTask: Task<Void, Never>?
     @ObservationIgnored private var liveTask: Task<Void, Never>?
     @ObservationIgnored private var lastActiveSource: MusicSource?
@@ -29,6 +42,8 @@ final class NowPlayingController {
     @ObservationIgnored private var pendingVolume: (Int, MusicSource)?
     @ObservationIgnored private var volumeChangedAt: Date?
     @ObservationIgnored private var volumeBeforeMute: Double?
+    @ObservationIgnored private var artistCache: [String: String] = [:]
+    @ObservationIgnored private var artistLookupKey: String?
 
     func start() {
         let distributed = DistributedNotificationCenter.default()
@@ -220,6 +235,32 @@ final class NowPlayingController {
         }
         playback = state
         loadArtwork(for: state?.track)
+        lookUpArtists()
+    }
+
+    /// Looks up the playing song's artists once per song. `retry` asks again after a
+    /// miss, for when the lookup can answer now (Spotify just got connected).
+    func lookUpArtists(retry: Bool = false) {
+        guard let track, let artistLookup else { return }
+        let key = Self.artistKey(for: track)
+        if let names = artistCache[key] {
+            if resolvedArtists?.key != key { resolvedArtists = (key, names) }
+            return
+        }
+        guard retry || key != artistLookupKey else { return }
+        artistLookupKey = key
+        Task {
+            guard let names = await artistLookup(track), !names.isEmpty else { return }
+            let joined = names.joined(separator: ", ")
+            artistCache[key] = joined
+            if let current = self.track, Self.artistKey(for: current) == key {
+                resolvedArtists = (key, joined)
+            }
+        }
+    }
+
+    private static func artistKey(for track: Track) -> String {
+        "\(track.source.rawValue):\(track.id)"
     }
 
     private func loadArtwork(for track: Track?) {

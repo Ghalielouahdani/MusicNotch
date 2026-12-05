@@ -112,7 +112,8 @@ struct FullScreenPlayerView: View {
                         .foregroundStyle(.white.opacity(0.7))
                 }
             }
-            .lineLimit(1)
+            .lineLimit(2)
+            .multilineTextAlignment(.center)
             .shadow(color: .black.opacity(0.2), radius: 8, y: 2)
             .frame(maxWidth: max(coverSide * 1.6, 440))
             .padding(.top, 36)
@@ -149,7 +150,7 @@ struct FullScreenPlayerView: View {
 
     private func subtitle(for track: Track?) -> String? {
         guard let track else { return nil }
-        let parts = [track.artist, track.album].filter { !$0.isEmpty }
+        let parts = [nowPlaying.artistName, track.album].filter { !$0.isEmpty }
         return parts.isEmpty ? nil : parts.joined(separator: " — ")
     }
 

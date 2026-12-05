@@ -15,11 +15,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var notch: NotchWindowController?
     private var notchIsOpen = false
     private var fullScreenIsOpen = false
+    private var spotifyStatus: SpotifyAuth.Status?
     private var settingsWindow: NSWindow?
     private var contributionsWindow: NSWindow?
     private var statusItem: NSStatusItem?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        let spotifyAPI = SpotifyAPI(auth: spotifyAuth)
+        nowPlaying.artistLookup = { [spotifyAuth] track in
+            guard track.source == .spotify, spotifyAuth.status == .connected else { return nil }
+            return try? await spotifyAPI.artistNames(ofTrack: track.id)
+        }
         nowPlaying.start()
 
         guard let screen = NotchGeometry.preferredScreen else { return }
@@ -140,6 +146,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             Task { @MainActor [weak self] in
                 guard let self else { return }
                 if notchIsOpen { playlists.refresh(for: nowPlaying.track) }
+                if spotifyAuth.status != spotifyStatus {
+                    spotifyStatus = spotifyAuth.status
+                    if spotifyStatus == .connected { nowPlaying.lookUpArtists(retry: true) }
+                }
                 updateStatusItem()
                 observeChanges()
             }

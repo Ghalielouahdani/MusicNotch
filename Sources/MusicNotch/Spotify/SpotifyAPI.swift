@@ -142,3 +142,19 @@ struct SpotifyPlayRequest: Encodable {
     var context_uri: String
     var offset: Offset?
 }
+
+/// `GET /tracks/{id}`, trimmed to what the player shows.
+struct SpotifyTrack: Decodable {
+    struct Artist: Decodable { let name: String }
+    let artists: [Artist]
+}
+
+extension SpotifyAPI {
+    /// Every artist on a song, main artist first. Spotify's scripting only names the first.
+    func artistNames(ofTrack uri: String) async throws -> [String] {
+        let prefix = "spotify:track:"
+        guard uri.hasPrefix(prefix) else { return [] }
+        let track = try await get(url("tracks/\(uri.dropFirst(prefix.count))"), as: SpotifyTrack.self)
+        return track.artists.map(\.name).filter { !$0.isEmpty }
+    }
+}
