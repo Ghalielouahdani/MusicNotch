@@ -231,7 +231,7 @@ struct PlaybackControls: View {
     @State private var isHoveringSpeaker = false
     @State private var isHoveringSlider = false
     @State private var isDraggingVolume = false
-    @State private var collapseTask: Task<Void, Never>?
+    @State private var visibilityTask: Task<Void, Never>?
 
     var body: some View {
         let enabled = nowPlaying.track != nil
@@ -311,18 +311,16 @@ struct PlaybackControls: View {
         }
     }
 
-    /// Opens at once; closes after a short pause so moving from the speaker onto
-    /// the slider (or slipping off it) doesn't snap it shut.
+    /// Opens only once the pointer rests on the speaker, so sweeping across it
+    /// doesn't pop the slider; closes after a short pause so moving from the
+    /// speaker onto the slider (or slipping off it) doesn't snap it shut.
     private func updateVolumeVisibility(engaged: Bool) {
-        collapseTask?.cancel()
-        if engaged {
-            showsVolume = true
-        } else {
-            collapseTask = Task {
-                try? await Task.sleep(for: .milliseconds(650))
-                guard !Task.isCancelled else { return }
-                showsVolume = false
-            }
+        visibilityTask?.cancel()
+        guard engaged != showsVolume else { return }
+        visibilityTask = Task {
+            try? await Task.sleep(for: engaged ? .milliseconds(400) : .milliseconds(650))
+            guard !Task.isCancelled else { return }
+            showsVolume = engaged
         }
     }
 }
