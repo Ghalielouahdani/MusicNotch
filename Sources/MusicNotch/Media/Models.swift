@@ -67,15 +67,27 @@ struct PlaybackState: Equatable, Sendable {
     }
 }
 
+/// The player's own repeat setting.
 enum RepeatMode: String, Sendable {
     case off, all, one
+}
 
-    /// The next mode on press. Spotify's scripting only knows on and off, so it skips `one`.
-    func next(for source: MusicSource) -> RepeatMode {
+/// What the repeat button shows and steps through on press.
+enum RepeatSetting: Sendable {
+    case off
+    /// The whole playlist or album, by the player.
+    case all
+    /// The playing song one more time, then on as usual.
+    case once
+    /// The playing song until turned off.
+    case forever
+
+    var next: RepeatSetting {
         switch self {
         case .off: .all
-        case .all: source == .appleMusic ? .one : .off
-        case .one: .off
+        case .all: .once
+        case .once: .forever
+        case .forever: .off
         }
     }
 }
@@ -107,8 +119,19 @@ struct PlaylistTrack: Identifiable, Equatable, Sendable {
     }
 }
 
+/// Something in the user's library that holds songs: a playlist, an album, a
+/// podcast, or a view of the whole library.
 struct Playlist: Identifiable, Equatable, Sendable {
-    enum Kind: Sendable { case favorites, regular }
+    enum Kind: Sendable {
+        case favorites, regular
+        /// Every song in Music's library.
+        case library
+        /// Music's songs that play offline.
+        case downloaded
+        case album
+        /// A podcast; its songs are episodes.
+        case show
+    }
 
     var id: String
     var name: String
@@ -116,4 +139,35 @@ struct Playlist: Identifiable, Equatable, Sendable {
     var imageURL: URL?
     /// Spotify's version marker, used to know when a cached track list is stale.
     var snapshotID: String?
+    /// Who made it: the playlist's owner, the album's artists, the podcast's publisher.
+    var creator: String? = nil
+    /// The user made it, as opposed to following it.
+    var isOwned = true
+    /// The current song can be added to it.
+    var isEditable = true
+}
+
+/// The chips over the library, like Spotify's.
+enum LibraryFilter: Sendable, CaseIterable {
+    case playlists, byYou, albums, podcasts, downloaded
+
+    var title: String {
+        switch self {
+        case .playlists: "Playlists"
+        case .byYou: "By You"
+        case .albums: "Albums"
+        case .podcasts: "Podcasts"
+        case .downloaded: "Downloaded"
+        }
+    }
+
+    func includes(_ item: Playlist) -> Bool {
+        switch self {
+        case .playlists: [.favorites, .regular, .library, .downloaded].contains(item.kind)
+        case .byYou: item.kind == .favorites || (item.kind == .regular && item.isOwned)
+        case .albums: item.kind == .album
+        case .podcasts: item.kind == .show
+        case .downloaded: item.kind == .downloaded
+        }
+    }
 }

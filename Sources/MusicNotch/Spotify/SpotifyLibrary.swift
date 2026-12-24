@@ -8,9 +8,15 @@ import Foundation
 final class SpotifyLibrary: PlaylistProvider {
     static let likedSongsID = "spotify:liked-songs"
 
+    /// Liked Songs heads the playlists instead.
+    let collections: [Playlist] = []
+    /// Spotify's Web API doesn't say what's downloaded, so there's no Downloaded chip.
+    let filters: [LibraryFilter] = [.playlists, .byYou, .albums, .podcasts]
+
     let auth: SpotifyAuth
     private let api: SpotifyAPI
     private var userID: String?
+    private var userName: String?
     private var index: [Playlist.ID: CachedPlaylist]
 
     private struct CachedPlaylist: Codable {
@@ -26,25 +32,61 @@ final class SpotifyLibrary: PlaylistProvider {
 
     func playlists() async throws -> [Playlist] {
         let me = try await currentUserID()
-        var result = [Playlist(id: Self.likedSongsID, name: MusicSource.spotify.favoritesName, kind: .favorites)]
+        var result = [Playlist(id: Self.likedSongsID, name: MusicSource.spotify.favoritesName, kind: .favorites, creator: userName)]
         var next: URL? = api.url("me/playlists", query: [URLQueryItem(name: "limit", value: "50")])
         var pages = 0
         while let url = next, pages < 20 {
-            let page = try await api.get(url, as: SpotifyPage<SpotifyPlaylist>.self)
-            // Only playlists the user can edit.
-            for playlist in page.items where playlist.owner?.id == me || playlist.collaborative == true {
-                let cover = playlist.images?
-                    .min { ($0.width ?? .max) < ($1.width ?? .max) }
-                    .flatMap { URL(string: $0.url) }
+            let page = try await api.get(url, as: SpotifyPage<SpotifyPlaylist?>.self)
+            for case let playlist? in page.items {
+                let isOwned = playlist.owner?.id == me
                 result.append(Playlist(
                     id: playlist.id, name: playlist.name, kind: .regular,
-                    imageURL: cover, snapshotID: playlist.snapshot_id
+                    imageURL: Self.smallest(playlist.images), snapshotID: playlist.snapshot_id,
+                    creator: playlist.owner?.display_name ?? playlist.owner?.id,
+                    isOwned: isOwned,
+                    isEditable: isOwned || playlist.collaborative == true
                 ))
             }
             next = page.next.flatMap(URL.init(string:))
             pages += 1
         }
         return result
+    }
+
+    /// Saved albums, then saved podcasts. Either can fail alone, for example a
+    /// login without the scope for it, without hiding the other.
+    func albumsAndShows() async throws -> [Playlist] {
+        let limit = URLQueryItem(name: "limit", value: "50")
+        var albums: [Playlist] = []
+        do {
+            try await collectPages(from: api.url("me/albums", query: [limit]), as: SpotifySavedAlbum.self, maxPages: 20) { saved in
+                let album = saved.album
+                albums.append(Playlist(
+                    id: album.id, name: album.name, kind: .album, imageURL: Self.smallest(album.images),
+                    creator: (album.artists ?? []).map(\.name).joined(separator: ", "),
+                    isOwned: false, isEditable: false
+                ))
+            }
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch {
+            Log.spotify.error("albums failed: \(String(describing: error), privacy: .public)")
+        }
+        var shows: [Playlist] = []
+        do {
+            try await collectPages(from: api.url("me/shows", query: [limit]), as: SpotifySavedShow.self, maxPages: 10) { saved in
+                let show = saved.show
+                shows.append(Playlist(
+                    id: show.id, name: show.name, kind: .show, imageURL: Self.smallest(show.images),
+                    creator: show.publisher, isOwned: false, isEditable: false
+                ))
+            }
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch {
+            Log.spotify.error("shows failed: \(String(describing: error), privacy: .public)")
+        }
+        return albums + shows
     }
 
     func playlistsContaining(
@@ -57,7 +99,7 @@ final class SpotifyLibrary: PlaylistProvider {
             found.insert(Self.likedSongsID)
             progress(found)
         }
-        for playlist in playlists where playlist.kind == .regular {
+        for playlist in playlists where playlist.kind == .regular && playlist.isEditable {
             try Task.checkCancellation()
             if try await uris(in: playlist).contains(track.id) {
                 found.insert(playlist.id)
@@ -96,7 +138,7 @@ final class SpotifyLibrary: PlaylistProvider {
     func play(_ track: PlaylistTrack, in playlist: Playlist) async throws {
         let context = try await contextURI(for: playlist)
         // Position is exact even when a song appears twice in the playlist.
-        let offset = playlist.kind == .regular
+        let offset = playlist.kind == .regular || playlist.kind == .album
             ? SpotifyPlayRequest.Offset(position: track.position)
             : SpotifyPlayRequest.Offset(uri: track.trackID)
         try await startPlayback(
@@ -122,9 +164,32 @@ final class SpotifyLibrary: PlaylistProvider {
     func tracks(in playlist: Playlist, progress: ([PlaylistTrack]) -> Void) async throws -> [PlaylistTrack] {
         var tracks: [PlaylistTrack] = []
         let limit = URLQueryItem(name: "limit", value: "50")
-        if playlist.kind == .favorites {
+        switch playlist.kind {
+        case .favorites, .library:
             try await collectTracks(from: api.url("me/tracks", query: [limit]), into: &tracks, progress: progress)
             return tracks
+        case .album:
+            let url = api.url("albums/\(playlist.id)/tracks", query: [limit])
+            try await collectPages(from: url, as: SpotifyPlaylistEntry.Ref.self, maxPages: 10) { track in
+                Self.append(track, to: &tracks)
+            }
+            return tracks
+        case .show:
+            // Newest first, like Spotify; a few pages is plenty.
+            let url = api.url("shows/\(playlist.id)/episodes", query: [limit])
+            try await collectPages(from: url, as: SpotifyEpisode.self, maxPages: 4) { episode in
+                guard let uri = episode.uri, let name = episode.name else { return }
+                tracks.append(PlaylistTrack(
+                    position: tracks.count, trackID: uri, title: name,
+                    artist: episode.release_date ?? "",
+                    duration: TimeInterval(episode.duration_ms ?? 0) / 1000
+                ))
+            }
+            return tracks
+        case .downloaded:
+            return []
+        case .regular:
+            break
         }
         let fields = "next,items(item(uri,name,duration_ms,artists(name)),track(uri,name,duration_ms,artists(name)))"
         do {
@@ -156,6 +221,7 @@ final class SpotifyLibrary: PlaylistProvider {
         if let userID { return userID }
         let user = try await api.get(api.url("me"), as: SpotifyUser.self)
         userID = user.id
+        userName = user.display_name ?? user.id
         return user.id
     }
 
@@ -197,8 +263,10 @@ final class SpotifyLibrary: PlaylistProvider {
     /// What Spotify plays through: the playlist, or the user's Liked Songs collection.
     private func contextURI(for playlist: Playlist) async throws -> String {
         switch playlist.kind {
-        case .favorites: "spotify:user:\(try await currentUserID()):collection"
+        case .favorites, .library, .downloaded: "spotify:user:\(try await currentUserID()):collection"
         case .regular: "spotify:playlist:\(playlist.id)"
+        case .album: "spotify:album:\(playlist.id)"
+        case .show: "spotify:show:\(playlist.id)"
         }
     }
 
@@ -214,19 +282,47 @@ final class SpotifyLibrary: PlaylistProvider {
             try Task.checkCancellation()
             let page = try await api.get(current, as: SpotifyPage<SpotifyPlaylistEntry>.self)
             for entry in page.items {
-                guard let ref = entry.ref, let uri = ref.uri, let name = ref.name else { continue }
-                tracks.append(PlaylistTrack(
-                    position: tracks.count,
-                    trackID: uri,
-                    title: name,
-                    artist: (ref.artists ?? []).compactMap(\.name).joined(separator: ", "),
-                    duration: TimeInterval(ref.duration_ms ?? 0) / 1000
-                ))
+                if let ref = entry.ref { Self.append(ref, to: &tracks) }
             }
             progress(tracks)
             next = page.next.flatMap(URL.init(string:))
             pages += 1
         }
+    }
+
+    private static func append(_ ref: SpotifyPlaylistEntry.Ref, to tracks: inout [PlaylistTrack]) {
+        guard let uri = ref.uri, let name = ref.name else { return }
+        tracks.append(PlaylistTrack(
+            position: tracks.count,
+            trackID: uri,
+            title: name,
+            artist: (ref.artists ?? []).compactMap(\.name).joined(separator: ", "),
+            duration: TimeInterval(ref.duration_ms ?? 0) / 1000
+        ))
+    }
+
+    /// Walks `maxPages` pages of 50, skipping the empty entries Spotify sometimes sends.
+    private func collectPages<Item: Decodable>(
+        from url: URL,
+        as item: Item.Type,
+        maxPages: Int,
+        each: (Item) -> Void
+    ) async throws {
+        var next: URL? = url
+        var pages = 0
+        while let current = next, pages < maxPages {
+            try Task.checkCancellation()
+            let page = try await api.get(current, as: SpotifyPage<Item?>.self)
+            page.items.compactMap { $0 }.forEach(each)
+            next = page.next.flatMap(URL.init(string:))
+            pages += 1
+        }
+    }
+
+    private static func smallest(_ images: [SpotifyPlaylist.Image]?) -> URL? {
+        images?
+            .min { ($0.width ?? .max) < ($1.width ?? .max) }
+            .flatMap { URL(string: $0.url) }
     }
 
     private func isLiked(_ track: Track) async throws -> Bool {

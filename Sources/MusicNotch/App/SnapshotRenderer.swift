@@ -13,11 +13,17 @@ enum SnapshotRenderer {
             album: "Hurry Up, We're Dreaming", duration: 243, artworkURL: nil, source: .spotify
         )
         let playlistsSample = [
-            Playlist(id: SpotifyLibrary.likedSongsID, name: "Liked Songs", kind: .favorites),
-            Playlist(id: "a", name: "Late night drives", kind: .regular),
-            Playlist(id: "b", name: "Focus — deep work", kind: .regular),
-            Playlist(id: "c", name: "Summer '26", kind: .regular),
-            Playlist(id: "d", name: "Running", kind: .regular),
+            Playlist(id: SpotifyLibrary.likedSongsID, name: "Liked Songs", kind: .favorites, creator: "ghali"),
+            Playlist(id: "a", name: "Late night drives", kind: .regular, creator: "ghali"),
+            Playlist(id: "b", name: "Focus — deep work", kind: .regular, creator: "ghali"),
+            Playlist(id: "t", name: "Your Top Songs 2026", kind: .regular, creator: "Spotify", isOwned: false, isEditable: false),
+            Playlist(id: "c", name: "Summer '26", kind: .regular, creator: "ghali"),
+            Playlist(id: "d", name: "Running", kind: .regular, creator: "ghali"),
+        ]
+        let albumsSample = [
+            Playlist(id: "al1", name: "Hurry Up, We're Dreaming", kind: .album, creator: "M83", isOwned: false, isEditable: false),
+            Playlist(id: "al2", name: "Que la famille", kind: .album, creator: "PNL", isOwned: false, isEditable: false),
+            Playlist(id: "sh1", name: "Song Exploder", kind: .show, creator: "Hrishikesh Hirway", isOwned: false, isEditable: false),
         ]
 
         for (name, state, configure) in variants {
@@ -28,7 +34,7 @@ enum SnapshotRenderer {
                 artwork: sampleArtwork()
             )
             let playlists = PlaylistsController(spotifyAuth: SpotifyAuth())
-            playlists.showPreview(playlists: playlistsSample, containing: [SpotifyLibrary.likedSongsID, "a"])
+            playlists.showPreview(playlists: playlistsSample, containing: [SpotifyLibrary.likedSongsID, "a"], albumsAndShows: albumsSample)
             configure(playlists)
 
             let geometry = NotchGeometry(
@@ -37,9 +43,10 @@ enum SnapshotRenderer {
             )
             let model = NotchViewModel(geometry: geometry, nowPlaying: nowPlaying, settings: settings)
             model.state = state
-            if name == "open-search" {
+            // Adding to a playlist happens in the playlist search.
+            if ["open-search", "open-adding", "open-playing-playlist"].contains(name) {
                 model.isSearching = true
-                model.searchQuery = "night"
+                model.searchQuery = name == "open-search" ? "night" : ""
             }
 
             let view = NotchRootView(model: model, nowPlaying: nowPlaying, playlists: playlists, pulse: AudioPulse(), actions: NotchActions())
@@ -75,6 +82,7 @@ enum SnapshotRenderer {
 
     private static let variants: [(String, NotchViewModel.State, (PlaylistsController) -> Void)] = [
         ("open", .open, { _ in }),
+        ("open-albums", .open, { controller in controller.filter = .albums }),
         ("open-adding", .open, { controller in
             controller.showPreview(
                 playlists: controller.playlists,
@@ -98,19 +106,20 @@ enum SnapshotRenderer {
                 notice: .init(kind: .playing, text: "Playing Late night drives"),
                 playingPlaylistID: "a"
             )
-            let songs = [
-                ("Intro", "M83", 332.0), ("Midnight City", "M83", 243.0), ("Nightcall", "Kavinsky", 258.0),
-                ("Wounder", "Burial", 291.0), ("A Real Hero", "College, Electric Youth", 268.0),
-            ].enumerated().map { index, song in
-                PlaylistTrack(position: index, trackID: index == 1 ? "spotify:track:sample" : "spotify:track:\(index)",
-                              title: song.0, artist: song.1, duration: song.2)
-            }
-            controller.showSongsPreview(of: controller.playlists[1], songs: songs, source: .spotify)
+            controller.showSongsPreview(of: controller.playlists[1], songs: sampleSongs, source: .spotify)
         }),
         ("open-search", .open, { _ in }),
         ("closed-playing", .closed, { _ in }),
         ("peek", .peek, { _ in }),
     ]
+
+    private static let sampleSongs = [
+        ("Intro", "M83", 332.0), ("Midnight City", "M83", 243.0), ("Nightcall", "Kavinsky", 258.0),
+        ("Wounder", "Burial", 291.0), ("A Real Hero", "College, Electric Youth", 268.0),
+    ].enumerated().map { index, song in
+        PlaylistTrack(position: index, trackID: index == 1 ? "spotify:track:sample" : "spotify:track:\(index)",
+                      title: song.0, artist: song.1, duration: song.2)
+    }
 
     private static func sampleArtwork() -> NSImage {
         NSImage(size: NSSize(width: 300, height: 300), flipped: false) { rect in

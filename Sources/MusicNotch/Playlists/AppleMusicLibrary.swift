@@ -4,6 +4,18 @@ import Foundation
 @MainActor
 final class AppleMusicLibrary: PlaylistProvider {
     static let favoritesID = "music:favorites"
+    static let libraryID = "music:library"
+    static let downloadedID = "music:downloaded"
+
+    let collections = [
+        Playlist(id: libraryID, name: "Songs", kind: .library, isEditable: false),
+        Playlist(id: downloadedID, name: "Downloaded", kind: .downloaded, isEditable: false),
+    ]
+
+    /// Music's scripting can't list albums without reading every song.
+    func albumsAndShows() async throws -> [Playlist] { [] }
+
+    let filters: [LibraryFilter] = [.playlists, .downloaded]
 
     func playlists() async throws -> [Playlist] {
         let value = try await AppleScriptRunner.shared.run(MusicScripts.playlists)
@@ -44,15 +56,22 @@ final class AppleMusicLibrary: PlaylistProvider {
         return playlist
     }
 
-    /// Favorites are a filter on the library, not a playlist Music can start.
-    func canPlay(_ playlist: Playlist) -> Bool { playlist.kind == .regular }
+    /// Favorites and downloads are filters on the library, not playlists Music can start.
+    func canPlay(_ playlist: Playlist) -> Bool { playlist.kind == .regular || playlist.kind == .library }
 
     func play(_ playlist: Playlist) async throws {
-        try await AppleScriptRunner.shared.run(MusicScripts.play(playlistID: try Self.validated(playlist.id)), cache: false)
+        let script = playlist.kind == .library
+            ? MusicScripts.playLibrary
+            : MusicScripts.play(playlistID: try Self.validated(playlist.id))
+        try await AppleScriptRunner.shared.run(script, cache: false)
     }
 
+    /// A song from a filter on the library keeps going through the library.
     func play(_ track: PlaylistTrack, in playlist: Playlist) async throws {
-        let script = MusicScripts.play(trackID: try Self.validated(track.trackID), playlistID: try Self.validated(playlist.id))
+        let trackID = try Self.validated(track.trackID)
+        let script = playlist.kind == .regular
+            ? MusicScripts.play(trackID: trackID, playlistID: try Self.validated(playlist.id))
+            : MusicScripts.playInLibrary(trackID: trackID)
         try await AppleScriptRunner.shared.run(script, cache: false)
     }
 
@@ -64,19 +83,30 @@ final class AppleMusicLibrary: PlaylistProvider {
     }
 
     func tracks(in playlist: Playlist, progress: ([PlaylistTrack]) -> Void) async throws -> [PlaylistTrack] {
-        guard playlist.kind == .regular else { return [] }
-        let value = try await AppleScriptRunner.shared.run(MusicScripts.tracks(playlistID: try Self.validated(playlist.id)), cache: false)
+        let script = switch playlist.kind {
+        case .regular: MusicScripts.tracks(playlistID: try Self.validated(playlist.id))
+        case .library: MusicScripts.libraryTracks
+        case .favorites: MusicScripts.favoriteTracks
+        case .downloaded: MusicScripts.downloadedTracks
+        case .album, .show: throw ScriptError(number: -1, message: "Music can't show this here.")
+        }
+        let value = try await AppleScriptRunner.shared.run(script, cache: false)
         let ids = value[0].list, names = value[1].list, artists = value[2].list, durations = value[3].list
-        return ids.indices.compactMap { index in
-            guard let id = ids[index].string, let name = names[safe: index]?.string else { return nil }
-            return PlaylistTrack(
-                position: index,
+        // Only the downloads script sends locations: songs with none are in the cloud.
+        let locations = playlist.kind == .downloaded ? value[4].list : nil
+        var songs: [PlaylistTrack] = []
+        for index in ids.indices {
+            guard let id = ids[index].string, let name = names[safe: index]?.string else { continue }
+            if let locations, (locations[safe: index] ?? .missing) == .missing { continue }
+            songs.append(PlaylistTrack(
+                position: songs.count,
                 trackID: id,
                 title: name,
                 artist: artists[safe: index]?.string ?? "",
                 duration: durations[safe: index]?.double ?? 0
-            )
+            ))
         }
+        return songs
     }
 
     /// Persistent IDs are hex. Anything else must not reach a script.
@@ -213,6 +243,46 @@ enum MusicScripts {
         """
     }
 
+    static let playLibrary = """
+        tell application id "com.apple.Music"
+            play library playlist 1
+        end tell
+        """
+
+    static func playInLibrary(trackID: String) -> String {
+        """
+        tell application id "com.apple.Music"
+            play (first track of library playlist 1 whose persistent ID is "\(trackID)")
+        end tell
+        """
+    }
+
+    static let libraryTracks = bulkTracks(of: "every track of library playlist 1")
+    static let favoriteTracks = bulkTracks(of: "every track of library playlist 1 whose favorited is true")
+    /// Only file tracks can be on disk; those still in the cloud have no location.
+    static let downloadedTracks = bulkTracks(of: "every file track of library playlist 1", withLocation: true)
+
+    /// Bulk reads of the songs `specifier` names, one list per property, so a big
+    /// library stays fast. Empty lists when nothing matches, since Music can refuse
+    /// to read a property of no songs; a timeout still fails.
+    private static func bulkTracks(of specifier: String, withLocation: Bool = false) -> String {
+        let properties = ["persistent ID", "name", "artist", "duration"] + (withLocation ? ["location"] : [])
+        let reads = properties.map { "\($0) of (\(specifier))" }.joined(separator: ", ")
+        let empty = properties.map { _ in "{}" }.joined(separator: ", ")
+        return """
+            tell application id "com.apple.Music"
+                with timeout of 60 seconds
+                    try
+                        return {\(reads)}
+                    on error errMsg number errNum
+                        if errNum is -1712 or errNum is -1743 then error errMsg number errNum
+                        return {\(empty)}
+                    end try
+                end timeout
+            end tell
+            """
+    }
+
     /// Binds `theTrack` to the current track, refusing to act if the song changed meanwhile.
     private static func currentTrack(_ trackID: String) -> String {
         """
@@ -246,6 +316,11 @@ enum MusicScripts {
             ("music.playPlaylist", play(playlistID: "0123456789ABCDEF")),
             ("music.playTrack", play(trackID: "ABCDEF0123456789", playlistID: "0123456789ABCDEF")),
             ("music.tracks", tracks(playlistID: "0123456789ABCDEF")),
+            ("music.playLibrary", playLibrary),
+            ("music.playInLibrary", playInLibrary(trackID: "ABCDEF0123456789")),
+            ("music.libraryTracks", libraryTracks),
+            ("music.favoriteTracks", favoriteTracks),
+            ("music.downloadedTracks", downloadedTracks),
             ("music.volume", PlayerScripts.setVolume(75, for: .appleMusic)),
         ]
     }

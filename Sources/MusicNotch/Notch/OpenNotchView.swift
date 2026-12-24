@@ -50,8 +50,6 @@ struct OpenNotchView: View {
                 model.isSearching = false
                 model.searchQuery = ""
             } else {
-                // Search lives over the playlists, so leave a playlist's songs first.
-                if playlists.openPlaylist != nil { playlists.closeSongs() }
                 model.isSearching = true
             }
         }
@@ -237,7 +235,7 @@ struct PlaybackControls: View {
         let enabled = nowPlaying.track != nil
         let volume = nowPlaying.playback?.volume
         let accent = nowPlaying.track?.source.accent ?? .white
-        let repeatMode = nowPlaying.playback?.repeatMode
+        let repeatSetting = nowPlaying.repeatSetting
         HStack(spacing: 0) {
             ZStack {
                 // Shuffle and repeat flank the transport, like in the players themselves.
@@ -264,16 +262,16 @@ struct PlaybackControls: View {
                     Spacer(minLength: 2)
 
                     ModeButton(
-                        symbol: repeatMode == .one ? "repeat.1" : "repeat",
-                        isOn: repeatMode == .all || repeatMode == .one,
+                        symbol: repeatSymbol(repeatSetting),
+                        isOn: repeatSetting != nil && repeatSetting != .off,
                         accent: accent,
-                        help: repeatHelp(repeatMode),
+                        help: repeatHelp(repeatSetting),
                         label: "Repeat",
-                        value: repeatMode == .one ? "One" : repeatMode == .all ? "All" : "Off",
+                        value: repeatValue(repeatSetting),
                         action: { nowPlaying.cycleRepeat() }
                     )
                     .frame(width: Self.sideSlotWidth)
-                    .disabled(repeatMode == nil)
+                    .disabled(repeatSetting == nil)
                 }
                 .opacity(showsVolume ? 0 : 1)
                 .scaleEffect(showsVolume ? 0.94 : 1)
@@ -303,11 +301,30 @@ struct PlaybackControls: View {
         }
     }
 
-    private func repeatHelp(_ mode: RepeatMode?) -> String {
-        switch mode {
-        case .all where nowPlaying.track?.source == .appleMusic: "Repeat One"
-        case .all, .one: "Turn Repeat Off"
+    private func repeatSymbol(_ setting: RepeatSetting?) -> String {
+        switch setting {
+        case .once: "repeat.1"
+        case .forever: "infinity"
+        case .off, .all, nil: "repeat"
+        }
+    }
+
+    /// Says what the next press does.
+    private func repeatHelp(_ setting: RepeatSetting?) -> String {
+        switch setting {
         case .off, nil: "Turn Repeat On"
+        case .all: "Replay This Song Once"
+        case .once: "Replay This Song Forever"
+        case .forever: "Turn Repeat Off"
+        }
+    }
+
+    private func repeatValue(_ setting: RepeatSetting?) -> String {
+        switch setting {
+        case .off, nil: "Off"
+        case .all: "All"
+        case .once: "This Song Once"
+        case .forever: "This Song Forever"
         }
     }
 
@@ -502,7 +519,7 @@ struct PlaylistSection: View {
         Group {
             switch playlists.phase {
             case .noSong:
-                Placeholder(symbol: "music.note.list", text: "Play a song to add it to a playlist.")
+                Placeholder(symbol: "music.note", text: "Play a song to see your library.")
             case .loading:
                 SkeletonRows()
             case .needsSpotifyLogin:
@@ -517,13 +534,24 @@ struct PlaylistSection: View {
                 Placeholder(symbol: "exclamationmark.triangle", text: message,
                             button: "Try Again", action: actions.retryPlaylists)
             case .ready:
-                // Songs push in from the right and back out the same way, like a
-                // navigation stack, so the way back is where they came from.
+                // A playlist's songs push in from the right and back out the same way,
+                // like a navigation stack, so the way back is where they came from.
+                // The playlists to add to come in the same way, over either.
                 ZStack(alignment: .top) {
-                    if let open = playlists.openPlaylist {
-                        PlaylistSongsView(
+                    if model.isSearching {
+                        PlaylistList(
                             playlists: playlists,
-                            playlist: open,
+                            track: track,
+                            isPlaying: isPlaying,
+                            query: $model.searchQuery,
+                            closeSearch: closeSearch,
+                            navigate: navigate
+                        )
+                        .transition(reduceMotion ? .opacity : .move(edge: .trailing).combined(with: .opacity))
+                    } else if let selection = playlists.selection {
+                        SongsView(
+                            playlists: playlists,
+                            selection: selection,
                             current: track,
                             isPlaying: isPlaying,
                             accent: (track?.source ?? .spotify).accent,
@@ -531,15 +559,7 @@ struct PlaylistSection: View {
                         )
                         .transition(reduceMotion ? .opacity : .move(edge: .trailing).combined(with: .opacity))
                     } else {
-                        PlaylistList(
-                            playlists: playlists,
-                            track: track,
-                            isPlaying: isPlaying,
-                            isSearching: model.isSearching,
-                            query: $model.searchQuery,
-                            closeSearch: closeSearch,
-                            navigate: navigate
-                        )
+                        LibraryView(playlists: playlists, track: track, isPlaying: isPlaying, navigate: navigate)
                             .transition(reduceMotion ? .opacity : .move(edge: .leading).combined(with: .opacity))
                     }
                 }
@@ -566,11 +586,11 @@ private struct ScrollEdges: Equatable {
     var bottom = false
 }
 
+/// The playlists to add the current song to, under a search box.
 private struct PlaylistList: View {
     let playlists: PlaylistsController
     let track: Track?
     let isPlaying: Bool
-    let isSearching: Bool
     @Binding var query: String
     let closeSearch: () -> Void
     let navigate: (() -> Void) -> Void
@@ -578,11 +598,8 @@ private struct PlaylistList: View {
     var body: some View {
         let shown = shownPlaylists
         VStack(spacing: 4) {
-            if isSearching {
-                PlaylistSearchField(query: $query, onSubmit: addToTopMatch, onClose: closeSearch)
-                    .transition(.move(edge: .top).combined(with: .opacity))
-            }
-            if shown.isEmpty, isSearching {
+            PlaylistSearchField(query: $query, onSubmit: addToTopMatch, onClose: closeSearch)
+            if shown.isEmpty {
                 Text("No playlist matches “\(trimmedQuery)”")
                     .font(.system(size: 11.5))
                     .foregroundStyle(.white.opacity(0.45))
@@ -601,8 +618,9 @@ private struct PlaylistList: View {
 
     /// Every playlist, or those whose name contains the search, ignoring case and accents.
     private var shownPlaylists: [Playlist] {
-        guard isSearching, !trimmedQuery.isEmpty else { return playlists.playlists }
-        return playlists.playlists.filter { $0.name.localizedStandardContains(trimmedQuery) }
+        let editable = playlists.editablePlaylists
+        guard !trimmedQuery.isEmpty else { return editable }
+        return editable.filter { $0.name.localizedStandardContains(trimmedQuery) }
     }
 
     /// Return adds the song to the best match, unless it's already there.
@@ -610,6 +628,14 @@ private struct PlaylistList: View {
         guard !trimmedQuery.isEmpty, let track, let playlist = shownPlaylists.first,
               !playlists.containing.contains(playlist.id) else { return }
         playlists.toggle(playlist, for: track)
+    }
+
+    /// Leaves for the playlist's songs.
+    private func show(_ playlist: Playlist, source: MusicSource) {
+        navigate {
+            playlists.select(playlist, source: source)
+            closeSearch()
+        }
     }
 
     private func rows(_ shown: [Playlist]) -> some View {
@@ -628,14 +654,15 @@ private struct PlaylistList: View {
                         isPlayingFrom: isPlayingFrom,
                         isPlaying: isPlaying,
                         toggle: { if let track { playlists.toggle(playlist, for: track) } },
-                        open: { navigate { playlists.showSongs(of: playlist, source: source) } },
+                        open: { show(playlist, source: source) },
                         play: {
-                            navigate {
-                                // Already playing from it: just show its songs, don't restart.
-                                if isPlayingFrom {
-                                    playlists.showSongs(of: playlist, source: source)
-                                } else {
+                            // Already playing from it: just show its songs, don't restart.
+                            if isPlayingFrom {
+                                show(playlist, source: source)
+                            } else {
+                                navigate {
                                     playlists.play(playlist, source: source)
+                                    closeSearch()
                                 }
                             }
                         }
@@ -699,11 +726,226 @@ private struct PlaylistSearchField: View {
     }
 }
 
-/// A playlist's songs, with the one playing highlighted. Click a song to play
-/// it and keep going through the playlist.
-private struct PlaylistSongsView: View {
+/// What's in the user's library, like Spotify's own list: playlists, albums and
+/// podcasts, narrowed by the chips on top. Click one to see its songs.
+private struct LibraryView: View {
     let playlists: PlaylistsController
-    let playlist: Playlist
+    let track: Track?
+    let isPlaying: Bool
+    let navigate: (() -> Void) -> Void
+
+    var body: some View {
+        let items = playlists.libraryItems
+        let source = playlists.loadedSource ?? track?.source ?? .spotify
+        VStack(spacing: 4) {
+            FilterChips(filters: playlists.filters, selected: playlists.filter) { picked in
+                withAnimation(.spring(response: 0.3, dampingFraction: 1)) {
+                    playlists.filter = picked
+                }
+            }
+            if items.isEmpty {
+                Text(emptyText)
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(.white.opacity(0.45))
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .transition(.opacity)
+            } else {
+                EdgeFadingScroll {
+                    LazyVStack(spacing: 2) {
+                        ForEach(items) { item in
+                            let isPlayingFrom = playlists.playingPlaylistID == item.id
+                            LibraryRow(
+                                item: item,
+                                source: source,
+                                canPlay: track != nil && playlists.canPlay(item, source: source),
+                                isPlayingFrom: isPlayingFrom,
+                                isPlaying: isPlaying,
+                                open: { navigate { playlists.select(item, source: source) } },
+                                play: {
+                                    navigate {
+                                        // Already playing from it: just show its songs, don't restart.
+                                        if isPlayingFrom {
+                                            playlists.select(item, source: source)
+                                        } else {
+                                            playlists.play(item, source: source)
+                                        }
+                                    }
+                                }
+                            )
+                        }
+                    }
+                }
+                // A new chip starts from the top.
+                .id(playlists.filter)
+            }
+        }
+    }
+
+    private var emptyText: String {
+        switch playlists.filter {
+        case .playlists, .byYou, nil: "No playlists yet."
+        case .albums: "No saved albums."
+        case .podcasts: "No saved podcasts."
+        case .downloaded: "Nothing downloaded."
+        }
+    }
+}
+
+/// Spotify-style chips. Click one to narrow the library, click it again to see everything.
+private struct FilterChips: View {
+    let filters: [LibraryFilter]
+    let selected: LibraryFilter?
+    let pick: (LibraryFilter?) -> Void
+
+    @Environment(\.isSnapshot) private var isSnapshot
+
+    var body: some View {
+        Group {
+            if isSnapshot {
+                // An overlay doesn't widen the layout, like the scroll view.
+                Color.clear.overlay(alignment: .leading) { chips }.clipped()
+            } else {
+                ScrollView(.horizontal) { chips }
+                    .scrollIndicators(.never)
+            }
+        }
+        .frame(height: 22)
+        .mask {
+            // Fades the right edge, where more chips may be waiting.
+            LinearGradient(stops: [.init(color: .black, location: 0.88), .init(color: .clear, location: 1)],
+                           startPoint: .leading, endPoint: .trailing)
+        }
+    }
+
+    private var chips: some View {
+        HStack(spacing: 5) {
+            if selected != nil {
+                Chip(title: nil, isSelected: false, help: "Show Everything") { pick(nil) }
+                    .transition(.scale(scale: 0.6).combined(with: .opacity))
+            }
+            ForEach(filters, id: \.self) { filter in
+                Chip(title: filter.title, isSelected: filter == selected,
+                     help: filter == selected ? "Show Everything" : "Show Only \(filter.title)") {
+                    pick(filter == selected ? nil : filter)
+                }
+            }
+        }
+        .padding(.horizontal, 1)
+        .fixedSize()
+    }
+}
+
+private struct Chip: View {
+    /// Nil draws the round button that clears the filter.
+    let title: String?
+    let isSelected: Bool
+    let help: String
+    let action: () -> Void
+
+    @State private var isHovering = false
+
+    var body: some View {
+        Button(action: action) {
+            Group {
+                if let title {
+                    Text(title)
+                        .font(.system(size: 11, weight: .medium))
+                        .padding(.horizontal, 9)
+                } else {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 8.5, weight: .bold))
+                        .frame(width: 22)
+                }
+            }
+            .frame(height: 22)
+            .foregroundStyle(isSelected ? .black : .white.opacity(0.9))
+            .background(Capsule().fill(isSelected ? .white : .white.opacity(isHovering ? 0.16 : 0.09)))
+            .contentShape(Capsule())
+        }
+        .buttonStyle(PressableStyle(scale: 0.94))
+        .onHover { isHovering = $0 }
+        .animation(.easeOut(duration: 0.12), value: isHovering)
+        .animation(.easeOut(duration: 0.15), value: isSelected)
+        .help(help)
+        .accessibilityLabel(title ?? "Show Everything")
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
+    }
+}
+
+/// One thing in the library: cover, name, and what it is and who made it.
+/// Click to see its songs; the play button starts it.
+private struct LibraryRow: View {
+    let item: Playlist
+    let source: MusicSource
+    let canPlay: Bool
+    let isPlayingFrom: Bool
+    let isPlaying: Bool
+    let open: () -> Void
+    let play: () -> Void
+
+    @State private var isHovering = false
+
+    var body: some View {
+        Button(action: open) {
+            HStack(spacing: 9) {
+                PlaylistCover(playlist: item, source: source)
+                    .frame(width: 28, height: 28)
+                VStack(alignment: .leading, spacing: 0) {
+                    Text(item.name)
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(isPlayingFrom ? source.accent : .white.opacity(0.92))
+                        .lineLimit(1)
+                    Text(subtitle)
+                        .font(.system(size: 10))
+                        .foregroundStyle(.white.opacity(0.45))
+                        .lineLimit(1)
+                }
+                Spacer(minLength: 4)
+                if canPlay { Color.clear.frame(width: 22, height: 1) }
+            }
+            .padding(.horizontal, 6)
+            .frame(height: 36)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(RowButtonStyle(isHighlighted: isHovering))
+        .overlay(alignment: .trailing) {
+            if canPlay {
+                PlayPlaylistButton(
+                    name: item.name,
+                    accent: source.accent,
+                    isRevealed: isHovering,
+                    isPlayingFrom: isPlayingFrom,
+                    isPlaying: isPlaying,
+                    action: play
+                )
+                .frame(width: 22)
+                .padding(.trailing, 6)
+            }
+        }
+        .onHover { isHovering = $0 }
+        .help("Show songs in \(item.name)")
+        .accessibilityLabel("\(item.name), \(subtitle)")
+        .accessibilityHint("Shows its songs")
+    }
+
+    /// "Playlist • ghali", "Album • Playboi Carti", like Spotify.
+    private var subtitle: String {
+        let kind = switch item.kind {
+        case .album: "Album"
+        case .show: "Podcast"
+        case .library, .downloaded: "Songs"
+        case .favorites, .regular: "Playlist"
+        }
+        guard let creator = item.creator, !creator.isEmpty else { return kind }
+        return "\(kind) • \(creator)"
+    }
+}
+
+/// A playlist's, album's or podcast's songs, with the one playing highlighted.
+/// Click a song to play it and keep going through the rest.
+private struct SongsView: View {
+    let playlists: PlaylistsController
+    let selection: Playlist
     let current: Track?
     let isPlaying: Bool
     let accent: Color
@@ -716,19 +958,20 @@ private struct PlaylistSongsView: View {
 
         VStack(alignment: .leading, spacing: 2) {
             HStack(spacing: 2) {
-                IconButton(symbol: "chevron.left", size: 10, help: "Back to Playlists") {
+                IconButton(symbol: "chevron.left", size: 10, help: "Back to Library") {
                     navigate { playlists.closeSongs() }
                 }
                 .foregroundStyle(.white.opacity(0.7))
-                Text(playlist.name)
+                Text(selection.name)
                     .font(.system(size: 12, weight: .semibold))
                     .foregroundStyle(.white)
                     .lineLimit(1)
                 Spacer(minLength: 6)
                 if !songs.isEmpty {
-                    Text(songs.count == 1 ? "1 song" : "\(songs.count) songs")
+                    Text(countText(songs.count))
                         .font(.system(size: 10.5, weight: .medium).monospacedDigit())
                         .foregroundStyle(.white.opacity(0.4))
+                        .lineLimit(1)
                         .padding(.trailing, 6)
                 }
             }
@@ -745,7 +988,7 @@ private struct PlaylistSongsView: View {
                     playlists.retrySongs()
                 }
             case .ready where songs.isEmpty:
-                Placeholder(symbol: "music.note.list", text: "This playlist is empty.")
+                Placeholder(symbol: selection.symbol(for: playlists.loadedSource), text: emptyText)
             case .ready:
                 ScrollViewReader { proxy in
                     EdgeFadingScroll {
@@ -753,6 +996,7 @@ private struct PlaylistSongsView: View {
                             ForEach(songs) { song in
                                 SongRow(
                                     song: song,
+                                    showsNumber: selection.kind == .regular || selection.kind == .album,
                                     isCurrent: song.position == currentPosition,
                                     isPlaying: isPlaying,
                                     accent: accent,
@@ -777,10 +1021,41 @@ private struct PlaylistSongsView: View {
             }
         }
     }
+
+    private func countText(_ count: Int) -> String {
+        let noun = selection.kind == .show ? "episode" : "song"
+        return count == 1 ? "1 \(noun)" : "\(count.formatted()) \(noun)s"
+    }
+
+    private var emptyText: String {
+        switch selection.kind {
+        case .library: "Your library is empty."
+        case .downloaded: "No downloaded songs."
+        case .favorites: "No \(selection.name.lowercased()) yet."
+        case .regular: "This playlist is empty."
+        case .album: "This album is empty."
+        case .show: "No episodes."
+        }
+    }
+}
+
+private extension Playlist {
+    func symbol(for source: MusicSource?) -> String {
+        switch kind {
+        case .library: "music.note"
+        case .downloaded: "arrow.down.circle"
+        case .favorites: source == .spotify ? "heart" : "star"
+        case .regular: "music.note.list"
+        case .album: "opticaldisc"
+        case .show: "mic"
+        }
+    }
 }
 
 private struct SongRow: View {
     let song: PlaylistTrack
+    /// Playlists number their songs; a whole library has too many for that.
+    let showsNumber: Bool
     let isCurrent: Bool
     let isPlaying: Bool
     let accent: Color
@@ -807,7 +1082,7 @@ private struct SongRow: View {
                         Image(systemName: "play.fill")
                             .font(.system(size: 9, weight: .bold))
                             .foregroundStyle(.white.opacity(0.85))
-                    } else {
+                    } else if showsNumber {
                         Text("\(song.position + 1)")
                             .font(.system(size: 10.5, weight: .medium).monospacedDigit())
                             .foregroundStyle(.white.opacity(0.4))
@@ -1095,7 +1370,7 @@ private struct PlaylistCover: View {
                 RemoteImage(url: playlist.imageURL) {
                     ZStack {
                         Color.white.opacity(0.08)
-                        Image(systemName: "music.note.list")
+                        Image(systemName: playlist.symbol(for: source))
                             .font(.system(size: 10, weight: .semibold))
                             .foregroundStyle(.white.opacity(0.45))
                     }

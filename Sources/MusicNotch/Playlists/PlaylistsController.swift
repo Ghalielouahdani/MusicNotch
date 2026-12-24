@@ -1,7 +1,8 @@
 import AppKit
 import Observation
 
-/// Playlists for whichever app is playing, and which of them hold the current song.
+/// The library of whichever app is playing (playlists, albums, podcasts), the
+/// songs of the one opened, and which playlists hold the current song.
 @MainActor
 @Observable
 final class PlaylistsController {
@@ -28,28 +29,35 @@ final class PlaylistsController {
     }
 
     private(set) var phase: Phase = .noSong
+    /// Every playlist in the library, the favorites first.
     private(set) var playlists: [Playlist] = []
+    /// Saved albums and podcasts.
+    private(set) var albumsAndShows: [Playlist] = []
+    /// The chip picked over the library. Nil shows everything.
+    var filter: LibraryFilter?
     private(set) var containing: Set<Playlist.ID> = []
     private(set) var inFlight: Set<Playlist.ID> = []
     private(set) var notice: Notice?
     /// The playlist the user started from the notch, while the song still belongs to it.
     private(set) var playingPlaylistID: Playlist.ID?
-    /// The playlist whose songs are on screen instead of the playlist list.
-    private(set) var openPlaylist: Playlist?
+    /// The playlist, album or podcast whose songs are on screen instead of the library.
+    private(set) var selection: Playlist?
     private(set) var songs: [PlaylistTrack] = []
     private(set) var songsPhase: SongsPhase = .loading
+    /// The app the playlists and collections belong to.
+    private(set) var loadedSource: MusicSource?
 
     let spotifyAuth: SpotifyAuth
     private let spotify: SpotifyLibrary
     private let music: AppleMusicLibrary
 
-    @ObservationIgnored private var loadedSource: MusicSource?
     @ObservationIgnored private var loadedAt: Date?
     @ObservationIgnored private var checkedTrackID: String?
     @ObservationIgnored private var loadTask: Task<Void, Never>?
     @ObservationIgnored private var noticeTask: Task<Void, Never>?
-    @ObservationIgnored private var openSource: MusicSource?
+    @ObservationIgnored private var selectionSource: MusicSource?
     @ObservationIgnored private var songsTask: Task<Void, Never>?
+    @ObservationIgnored private var albumsTask: Task<Void, Never>?
     @ObservationIgnored private var showedReconnectHint = false
 
     init(spotifyAuth: SpotifyAuth) {
@@ -69,7 +77,9 @@ final class PlaylistsController {
             loadTask?.cancel()
             phase = .needsSpotifyLogin
             playlists = []
+            albumsAndShows = []
             loadedSource = nil
+            clearSelection()
             return
         }
 
@@ -81,9 +91,11 @@ final class PlaylistsController {
 
         if sourceChanged {
             playlists = []
+            albumsAndShows = []
+            filter = nil
             containing = []
             playingPlaylistID = nil
-            closeSongs()
+            clearSelection()
         }
         if checkedTrackID != track.id { containing = [] }
 
@@ -108,6 +120,7 @@ final class PlaylistsController {
                 if let index = playlists.firstIndex(where: { $0.id == updated.id }) {
                     playlists[index] = updated
                 }
+                if shows(updated, source: track.source) { reloadSelection() }
                 if removing {
                     containing.remove(playlist.id)
                     show(Notice(kind: .removed, text: "Removed from \(playlist.name)"))
@@ -134,7 +147,7 @@ final class PlaylistsController {
         let previous = playingPlaylistID
         playingPlaylistID = playlist.id
         // Show the songs right away; playback catches up a moment later.
-        showSongs(of: playlist, source: source)
+        select(playlist, source: source)
         Task {
             do {
                 try await provider.play(playlist)
@@ -150,20 +163,62 @@ final class PlaylistsController {
         }
     }
 
-    /// Puts a playlist's songs on screen, loading them page by page.
-    func showSongs(of playlist: Playlist, source: MusicSource) {
-        if openPlaylist?.id == playlist.id, openSource == source, songsPhase != .loading, !songs.isEmpty { return }
-        openPlaylist = playlist
-        openSource = source
+    /// The playlists the current song can be added to.
+    var editablePlaylists: [Playlist] {
+        playlists.filter(\.isEditable)
+    }
+
+    /// The chips the playing app supports.
+    var filters: [LibraryFilter] {
+        loadedSource.map { provider(for: $0).filters } ?? []
+    }
+
+    /// The library as listed, narrowed to the picked chip.
+    var libraryItems: [Playlist] {
+        let collections = loadedSource.map { provider(for: $0).collections } ?? []
+        // Favorites stay pinned on top, like in Spotify.
+        let favorites = playlists.filter { $0.kind == .favorites }
+        let all = favorites + collections + playlists.filter { $0.kind != .favorites } + albumsAndShows
+        guard let filter else { return all }
+        return all.filter(filter.includes)
+    }
+
+    /// Puts a playlist's, album's or podcast's songs on screen, loading them page by page.
+    func select(_ playlist: Playlist, source: MusicSource) {
+        if selection?.id == playlist.id, selectionSource == source, songsPhase != .loading, !songs.isEmpty { return }
+        selection = playlist
+        selectionSource = source
         songs = []
         songsPhase = .loading
+        loadSongs(of: playlist, source: source, quietly: false)
+    }
 
+    /// Back to the library.
+    func closeSongs() {
+        clearSelection()
+    }
+
+    func retrySongs() {
+        guard let playlist = selection, let source = selectionSource else { return }
+        songs = []
+        songsPhase = .loading
+        loadSongs(of: playlist, source: source, quietly: false)
+    }
+
+    /// Fetches the shown songs again, keeping the old ones up until the new ones arrive.
+    private func reloadSelection() {
+        guard let playlist = selection, let source = selectionSource, songsPhase == .ready else { return }
+        loadSongs(of: playlist, source: source, quietly: true)
+    }
+
+    private func loadSongs(of playlist: Playlist, source: MusicSource, quietly: Bool) {
         let provider = provider(for: source)
         songsTask?.cancel()
         songsTask = Task {
             do {
                 let all = try await provider.tracks(in: playlist) { partial in
-                    guard !Task.isCancelled, !partial.isEmpty else { return }
+                    // A quiet reload doesn't shrink the list while pages come in.
+                    guard !quietly, !Task.isCancelled, !partial.isEmpty else { return }
                     songs = partial
                     songsPhase = .ready
                 }
@@ -176,29 +231,27 @@ final class PlaylistsController {
                 guard !Task.isCancelled else { return }
                 Log.playlists.error("songs failed: \(String(describing: error), privacy: .public)")
                 handle(error, source: source)
-                songsPhase = .failed(Self.message(for: error))
+                // A failed quiet reload keeps showing what was there.
+                if !quietly { songsPhase = .failed(Self.message(for: error)) }
             }
         }
     }
 
-    func retrySongs() {
-        guard let playlist = openPlaylist, let source = openSource else { return }
-        songs = []
-        songsPhase = .loading
-        openPlaylist = nil
-        showSongs(of: playlist, source: source)
-    }
-
-    func closeSongs() {
+    private func clearSelection() {
         songsTask?.cancel()
-        openPlaylist = nil
-        openSource = nil
+        selection = nil
+        selectionSource = nil
         songs = []
     }
 
-    /// Plays one song and keeps going through the open playlist.
+    /// Whether an edit to `playlist` changes the songs on screen.
+    private func shows(_ playlist: Playlist, source: MusicSource) -> Bool {
+        selection?.id == playlist.id && selectionSource == source
+    }
+
+    /// Plays one song and keeps going through the songs on screen.
     func play(_ song: PlaylistTrack) {
-        guard let playlist = openPlaylist, let source = openSource else { return }
+        guard let playlist = selection, let source = selectionSource else { return }
         let provider = provider(for: source)
         playingPlaylistID = playlist.id
         Task {
@@ -213,15 +266,15 @@ final class PlaylistsController {
         }
     }
 
-    /// Whether songs in the open playlist can be queued.
+    /// Whether the songs on screen can be queued.
     var canQueue: Bool {
-        guard let openSource else { return false }
-        return provider(for: openSource).canQueue
+        guard let selectionSource else { return false }
+        return provider(for: selectionSource).canQueue
     }
 
-    /// Adds one song from the open playlist to the end of the player's queue.
+    /// Adds one song on screen to the end of the player's queue.
     func queue(_ song: PlaylistTrack) {
-        guard let source = openSource else { return }
+        guard let source = selectionSource else { return }
         let provider = provider(for: source)
         Task {
             do {
@@ -250,9 +303,11 @@ final class PlaylistsController {
         spotify.forgetAccount()
         if loadedSource == .spotify {
             loadTask?.cancel()
-            closeSongs()
+            albumsTask?.cancel()
+            clearSelection()
             playingPlaylistID = nil
             playlists = []
+            albumsAndShows = []
             containing = []
             loadedSource = nil
             checkedTrackID = nil
@@ -278,19 +333,24 @@ final class PlaylistsController {
                 playlists = fresh
                 loadedSource = track.source
                 loadedAt = Date()
+                loadAlbumsAndShows(source: track.source)
             }
             phase = .ready
             guard track.canAddToPlaylists else { return }
 
-            let found = try await provider.playlistsContaining(track, among: playlists) { [weak self] partial in
+            let found = try await provider.playlistsContaining(track, among: editablePlaylists) { [weak self] partial in
                 guard !Task.isCancelled else { return }
                 self?.containing = partial
             }
             guard !Task.isCancelled else { return }
             containing = found
             checkedTrackID = track.id
-            // Playback moved on to a song outside the playlist we started.
-            if let playing = playingPlaylistID, !found.contains(playing) { playingPlaylistID = nil }
+            // Playback moved on to a song outside the playlist we started. Only
+            // editable playlists are checked, so others keep their mark.
+            if let playing = playingPlaylistID, editablePlaylists.contains(where: { $0.id == playing }),
+               !found.contains(playing) {
+                playingPlaylistID = nil
+            }
         } catch is CancellationError {
             return
         } catch {
@@ -300,6 +360,21 @@ final class PlaylistsController {
             // Keep showing a stale list rather than replacing it with an error.
             if playlists.isEmpty, phase == .loading || phase == .ready {
                 phase = .failed(Self.message(for: error))
+            }
+        }
+    }
+
+    /// Albums and podcasts come after the playlists and never block them.
+    private func loadAlbumsAndShows(source: MusicSource) {
+        let provider = provider(for: source)
+        albumsTask?.cancel()
+        albumsTask = Task {
+            do {
+                let fresh = try await provider.albumsAndShows()
+                guard !Task.isCancelled, loadedSource == source else { return }
+                albumsAndShows = fresh
+            } catch {
+                Log.playlists.error("albums and shows: \(String(describing: error), privacy: .public)")
             }
         }
     }
@@ -340,8 +415,8 @@ final class PlaylistsController {
     // MARK: Previews
 
     func showSongsPreview(of playlist: Playlist, songs: [PlaylistTrack], source: MusicSource) {
-        openPlaylist = playlist
-        openSource = source
+        selection = playlist
+        selectionSource = source
         self.songs = songs
         songsPhase = .ready
     }
@@ -351,9 +426,15 @@ final class PlaylistsController {
         containing: Set<Playlist.ID>,
         inFlight: Set<Playlist.ID> = [],
         notice: Notice? = nil,
-        playingPlaylistID: Playlist.ID? = nil
+        playingPlaylistID: Playlist.ID? = nil,
+        albumsAndShows: [Playlist] = [],
+        filter: LibraryFilter? = nil,
+        source: MusicSource = .spotify
     ) {
         phase = .ready
+        loadedSource = source
+        self.albumsAndShows = albumsAndShows
+        self.filter = filter
         self.playingPlaylistID = playingPlaylistID
         self.playlists = playlists
         self.containing = containing

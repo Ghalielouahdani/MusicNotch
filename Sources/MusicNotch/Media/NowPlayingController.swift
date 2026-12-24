@@ -32,6 +32,8 @@ final class NowPlayingController {
     @ObservationIgnored var artistLookup: ((Track) async -> [String]?)?
 
     private var resolvedArtists: (key: String, names: String)?
+    /// A song MusicNotch replays itself: `once` or `forever`.
+    private var songReplay: (key: String, setting: RepeatSetting)?
 
     @ObservationIgnored private var refreshTask: Task<Void, Never>?
     @ObservationIgnored private var liveTask: Task<Void, Never>?
@@ -44,6 +46,7 @@ final class NowPlayingController {
     @ObservationIgnored private var volumeBeforeMute: Double?
     @ObservationIgnored private var artistCache: [String: String] = [:]
     @ObservationIgnored private var artistLookupKey: String?
+    @ObservationIgnored private var replayTask: Task<Void, Never>?
 
     func start() {
         let distributed = DistributedNotificationCenter.default()
@@ -107,6 +110,7 @@ final class NowPlayingController {
         state.sampledAt = now
         state.isPlaying.toggle()
         playback = state
+        scheduleReplay()
         send(PlayerScripts.command(.playPause, for: state.track.source))
     }
 
@@ -117,12 +121,39 @@ final class NowPlayingController {
         send(PlayerScripts.setShuffle(!isShuffling, for: state.track.source))
     }
 
+    /// What the repeat button shows. Nil when the player didn't say.
+    var repeatSetting: RepeatSetting? {
+        guard let state = playback, let mode = state.repeatMode else { return nil }
+        if let songReplay, songReplay.key == Self.replayKey(for: state.track) { return songReplay.setting }
+        return switch mode {
+        case .off: .off
+        case .all: .all
+        case .one: .forever
+        }
+    }
+
+    /// Off, all, this song once, this song forever. Music loops a song by itself;
+    /// Spotify's scripting can't, and neither player can replay a song just once,
+    /// so those are done here by jumping back to the start right before the end.
     func cycleRepeat() {
-        guard var state = playback, let mode = state.repeatMode else { return }
-        let next = mode.next(for: state.track.source)
-        state.repeatMode = next
-        playback = state
-        send(PlayerScripts.setRepeat(next, for: state.track.source))
+        guard var state = playback, let next = repeatSetting?.next else { return }
+        let source = state.track.source
+        let native: RepeatMode = switch next {
+        case .off, .once: .off
+        case .all: .all
+        case .forever: source == .appleMusic ? .one : .off
+        }
+        songReplay = switch next {
+        case .once: (Self.replayKey(for: state.track), .once)
+        case .forever where source != .appleMusic: (Self.replayKey(for: state.track), .forever)
+        default: nil
+        }
+        if state.repeatMode != native {
+            state.repeatMode = native
+            playback = state
+            send(PlayerScripts.setRepeat(native, for: source))
+        }
+        scheduleReplay()
     }
 
     /// Sets the player's volume (0...1). Safe to call on every drag tick: while one
@@ -166,7 +197,46 @@ final class NowPlayingController {
         state.position = seconds
         state.sampledAt = Date()
         playback = state
+        scheduleReplay()
         send(PlayerScripts.seek(to: seconds, for: state.track.source), cache: false)
+    }
+
+    // MARK: Song replay
+
+    /// How long before the end the song jumps back, so the next one never starts.
+    private static let replayLead: TimeInterval = 0.4
+    /// How long before the end the position is sampled again, to correct drift.
+    private static let replayCheckpoint: TimeInterval = 2
+
+    /// Waits for the end of the song being replayed, then starts it over.
+    private func scheduleReplay() {
+        replayTask?.cancel()
+        replayTask = nil
+        guard let songReplay, let state = playback, state.isPlaying, state.track.duration > 0,
+              Self.replayKey(for: state.track) == songReplay.key else { return }
+        let remaining = state.track.duration - state.position(at: Date())
+        replayTask = Task { [weak self] in
+            if remaining > Self.replayCheckpoint + 0.5 {
+                try? await Task.sleep(for: .seconds(remaining - Self.replayCheckpoint))
+                guard !Task.isCancelled else { return }
+                // The refresh schedules the replay again from the fresh position.
+                self?.scheduleRefresh()
+            } else {
+                try? await Task.sleep(for: .seconds(max(0, remaining - Self.replayLead)))
+                guard !Task.isCancelled else { return }
+                self?.replayFromStart()
+            }
+        }
+    }
+
+    private func replayFromStart() {
+        guard let songReplay else { return }
+        if songReplay.setting == .once { self.songReplay = nil }
+        seek(to: 0)
+    }
+
+    private static func replayKey(for track: Track) -> String {
+        "\(track.source.rawValue):\(track.id):\(track.title)"
     }
 
     private func send(_ script: String, cache: Bool = true) {
@@ -233,7 +303,12 @@ final class NowPlayingController {
            state?.track.source == playback?.track.source {
             state?.volume = playback?.volume
         }
+        // Skipping to another song ends a replay.
+        if let songReplay, state.map({ Self.replayKey(for: $0.track) }) != songReplay.key {
+            self.songReplay = nil
+        }
         playback = state
+        scheduleReplay()
         loadArtwork(for: state?.track)
         lookUpArtists()
     }

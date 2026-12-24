@@ -1,10 +1,19 @@
 import Foundation
 
-/// A music service whose playlists the current song can be added to, and played from.
+/// A music service whose library can be browsed and played from, and whose
+/// playlists the current song can be added to.
 @MainActor
 protocol PlaylistProvider: AnyObject {
-    /// Playlists the user can edit, with the favorites collection first.
+    /// Every playlist in the user's library, with the favorites collection first.
+    /// The current song can be added to those marked editable.
     func playlists() async throws -> [Playlist]
+
+    /// Views of the whole library, listed before the playlists.
+    var collections: [Playlist] { get }
+    /// Saved albums and podcasts, listed after the playlists.
+    func albumsAndShows() async throws -> [Playlist]
+    /// The chips offered over the library.
+    var filters: [LibraryFilter] { get }
 
     /// IDs of the playlists that already hold `track`. Calls `progress` as results
     /// arrive so checkmarks can appear before a slow check finishes.
@@ -29,7 +38,7 @@ protocol PlaylistProvider: AnyObject {
     /// Adds one song to the end of the player's queue.
     func addToQueue(_ track: PlaylistTrack) async throws
 
-    /// The playlist's songs in order. Calls `progress` as pages arrive so long
+    /// The playlist's (or collection's) songs in order. Calls `progress` as pages arrive so long
     /// playlists show their first songs right away.
     func tracks(in playlist: Playlist, progress: ([PlaylistTrack]) -> Void) async throws -> [PlaylistTrack]
 }

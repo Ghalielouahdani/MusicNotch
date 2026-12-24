@@ -73,7 +73,10 @@ struct SpotifyUser: Decodable {
 }
 
 struct SpotifyPlaylist: Decodable {
-    struct Owner: Decodable { let id: String }
+    struct Owner: Decodable {
+        let id: String
+        let display_name: String?
+    }
     struct Image: Decodable {
         let url: String
         let width: Int?
@@ -113,6 +116,39 @@ struct SpotifyPlaylistEntry: Decodable {
         let names = (ref?.artists ?? []).compactMap(\.name)
         return names.isEmpty ? nil : names.joined(separator: ", ")
     }
+}
+
+/// One row of `GET /me/albums`.
+struct SpotifySavedAlbum: Decodable {
+    struct Album: Decodable {
+        struct Artist: Decodable { let name: String }
+        let id: String
+        let name: String
+        let artists: [Artist]?
+        let images: [SpotifyPlaylist.Image]?
+    }
+
+    let album: Album
+}
+
+/// One row of `GET /me/shows`.
+struct SpotifySavedShow: Decodable {
+    struct Show: Decodable {
+        let id: String
+        let name: String
+        let publisher: String?
+        let images: [SpotifyPlaylist.Image]?
+    }
+
+    let show: Show
+}
+
+/// One row of `GET /shows/{id}/episodes`.
+struct SpotifyEpisode: Decodable {
+    let uri: String?
+    let name: String?
+    let duration_ms: Int?
+    let release_date: String?
 }
 
 struct SpotifySnapshot: Decodable {
