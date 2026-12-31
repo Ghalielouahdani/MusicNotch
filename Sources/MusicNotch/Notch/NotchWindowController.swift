@@ -57,8 +57,12 @@ final class NotchWindowController {
 
     /// Space around the open notch for its shadow.
     private static let shadowInset: CGFloat = 40
-    /// How long the pointer rests on the notch before it opens.
-    private static let dwell: Duration = .milliseconds(110)
+    /// The least time the pointer spends on the notch before it opens.
+    private static let dwell: Duration = .milliseconds(120)
+    /// How often the pointer's speed is measured while it's on the notch.
+    private static let speedSample: Duration = .milliseconds(60)
+    /// Points per second. Anything faster is just passing by, so it doesn't wake the notch.
+    private static let passingSpeed: CGFloat = 250
     /// Forgives a pointer that slips out of the open notch for a moment.
     private static let closeGrace: TimeInterval = 0.22
 
@@ -91,7 +95,7 @@ final class NotchWindowController {
 
     func close() {
         guard model.state != .closed, !pinnedOpen else { return }
-        dwellTask?.cancel()
+        cancelDwell()
         stopTracking()
         model.isSearching = false
         model.searchQuery = ""
@@ -176,23 +180,53 @@ final class NotchWindowController {
 
     private func pointerMoved() {
         guard model.state != .open else { return }
-        let inside = hotZone.contains(NSEvent.mouseLocation)
-        if inside, model.state == .closed {
-            setState(.peek)
-            dwellTask?.cancel()
-            dwellTask = Task { [weak self] in
-                try? await Task.sleep(for: Self.dwell)
-                guard !Task.isCancelled, let self, self.hotZone.contains(NSEvent.mouseLocation) else { return }
-                self.open()
-            }
-        } else if !inside, model.state == .peek {
-            dwellTask?.cancel()
+        if hotZone.contains(NSEvent.mouseLocation) {
+            if dwellTask == nil { waitForPointerToSettle() }
+        } else {
+            cancelDwell()
             setState(.closed)
         }
     }
 
+    /// Peeks once the pointer slows down on the notch, and opens if it's still
+    /// slow after the dwell. A pointer sweeping across never triggers either.
+    private func waitForPointerToSettle() {
+        dwellTask = Task { [weak self] in
+            let clock = ContinuousClock()
+            let entered = clock.now
+            var lastTime = entered
+            var lastLocation = NSEvent.mouseLocation
+            while true {
+                try? await Task.sleep(for: Self.speedSample)
+                guard !Task.isCancelled, let self else { return }
+                let now = clock.now
+                let location = NSEvent.mouseLocation
+                guard self.hotZone.contains(location) else {
+                    self.cancelDwell()
+                    self.setState(.closed)
+                    return
+                }
+                let distance = hypot(location.x - lastLocation.x, location.y - lastLocation.y)
+                let isSettled = distance / ((now - lastTime) / .seconds(1)) < Self.passingSpeed
+                if isSettled, now - entered >= Self.dwell {
+                    self.open()
+                    return
+                }
+                if isSettled { self.setState(.peek) }
+                lastTime = now
+                lastLocation = location
+            }
+        }
+    }
+
+    private func cancelDwell() {
+        dwellTask?.cancel()
+        dwellTask = nil
+    }
+
     private func open() {
         guard model.state != .open else { return }
+        cancelDwell()
         panel.ignoresMouseEvents = false
         setState(.open)
         startTracking()
