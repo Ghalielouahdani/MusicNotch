@@ -84,6 +84,7 @@ enum LyricsService {
     }
 
     private static func fetch<Response: Decodable>(_ path: String, query: [URLQueryItem], as type: Response.Type) async -> Response? {
+        guard !Task.isCancelled else { return nil }
         var components = URLComponents(url: base.appending(path: path), resolvingAgainstBaseURL: false)!
         components.queryItems = query
         guard let url = components.url else { return nil }
@@ -128,7 +129,7 @@ enum LyricsService {
     }
 }
 
-/// The lyrics of the playing song, fetched when the full-screen player asks for them.
+/// Shared by the full-screen player and the optional sleep wallpaper.
 @MainActor
 @Observable
 final class LyricsController {
@@ -143,29 +144,30 @@ final class LyricsController {
 
     @ObservationIgnored private var loadedKey: String?
     @ObservationIgnored private var cache: [String: Lyrics?] = [:]
+    @ObservationIgnored private var lookup: Task<Void, Never>?
 
-    func load(for track: Track?) async {
+    func request(_ track: Track?) {
+        guard track.map(Self.key(for:)) != loadedKey else { return }
+        lookup?.cancel()
         guard let track else {
             loadedKey = nil
             state = .idle
             return
         }
         let key = Self.key(for: track)
-        guard key != loadedKey else { return }
         loadedKey = key
         if let cached = cache[key] {
             state = cached.map(State.loaded) ?? .missing
             return
         }
         state = .loading
-        let lyrics = await LyricsService.lyrics(for: track)
-        // The song may have changed while the lyrics were loading.
-        guard loadedKey == key, !Task.isCancelled else {
-            if loadedKey == key { loadedKey = nil }
-            return
+        lookup = Task { [weak self] in
+            let lyrics = await LyricsService.lyrics(for: track)
+            guard let self, loadedKey == key, !Task.isCancelled else { return }
+            if cache.count >= 48 { cache.removeAll(keepingCapacity: true) }
+            cache[key] = lyrics
+            state = lyrics.map(State.loaded) ?? .missing
         }
-        cache[key] = lyrics
-        state = lyrics.map(State.loaded) ?? .missing
     }
 
     static func key(for track: Track) -> String {

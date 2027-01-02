@@ -7,18 +7,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private let settings = AppSettings()
     private let spotifyAuth = SpotifyAuth()
     private let nowPlaying = NowPlayingController()
+    private let lyrics = LyricsController()
+    private lazy var lockPlayer = LockPlayerController(nowPlaying: nowPlaying, settings: settings, lyrics: lyrics)
     private let audioPulse = AudioPulse()
     private lazy var playlists = PlaylistsController(spotifyAuth: spotifyAuth)
     private lazy var contributions = ContributionsController(auth: spotifyAuth)
-    private lazy var fullScreen = FullScreenWindowController(nowPlaying: nowPlaying, pulse: audioPulse, settings: settings)
+    private lazy var fullScreen = FullScreenWindowController(nowPlaying: nowPlaying, pulse: audioPulse, settings: settings, lyrics: lyrics)
 
     private var notch: NotchWindowController?
     private var notchIsOpen = false
-    private var fullScreenIsOpen = false
+    private var fullScreenIsOpen = false { didSet { updateLyrics() } }
     private var spotifyStatus: SpotifyAuth.Status?
     private var settingsWindow: NSWindow?
     private var contributionsWindow: NSWindow?
     private var statusItem: NSStatusItem?
+    private lazy var lockItem = NSMenuItem(title: "Plein écran avec paroles au prochain verrouillage",
+                                           action: #selector(toggleLockLyrics), keyEquivalent: "")
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         let spotifyAPI = SpotifyAPI(auth: spotifyAuth)
@@ -27,6 +31,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             return try? await spotifyAPI.artistNames(ofTrack: track.id)
         }
         nowPlaying.start()
+        lockPlayer.visibilityChanged = { [weak self] in
+            self?.updateLyrics()
+            self?.updateLiveUpdates()
+        }
+        lockPlayer.start()
+        updateLyrics()
 
         guard let screen = NotchGeometry.preferredScreen else { return }
         let model = NotchViewModel(geometry: NotchGeometry(screen: screen), nowPlaying: nowPlaying, settings: settings)
@@ -42,6 +52,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if CommandLine.arguments.contains("--pin-open") { notchOpened() }
 
         fullScreen.onOpen = { [weak self] in
+            self?.notch?.close()
+            if let self, settings.sleepWallpaper, nowPlaying.track != nil {
+                settings.lyricsOnNextLock = settings.lyricsInFullScreen
+            }
             self?.fullScreenIsOpen = true
             self?.updateLiveUpdates()
         }
@@ -53,11 +67,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         updateStatusItem()
         observeChanges()
         observeAudioPulse()
+        spotifyAuth.restoreSession()
 
         if !UserDefaults.standard.bool(forKey: "hasLaunchedBefore") {
             UserDefaults.standard.set(true, forKey: "hasLaunchedBefore")
             showSettings()
         }
+    }
+
+    func applicationWillTerminate(_ notification: Notification) {
+        lockPlayer.unlock()
+    }
+
+    private func updateLyrics() {
+        let playerNeedsLyrics = fullScreenIsOpen && settings.lyricsInFullScreen
+        let lockNeedsLyrics = lockPlayer.showsLyrics || (settings.sleepWallpaper && settings.lyricsOnNextLock)
+        lyrics.request(playerNeedsLyrics || lockNeedsLyrics ? nowPlaying.track : nil)
     }
 
     // MARK: Notch
@@ -79,7 +104,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                       let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: source.bundleID) else { return }
                 NSWorkspace.shared.openApplication(at: url, configuration: NSWorkspace.OpenConfiguration())
             },
-            openFullScreen: { [weak self] in self?.fullScreen.open() }
+            openFullScreen: { [weak self] in
+                guard let self else { return }
+                settings.lyricsInFullScreen = true
+                if settings.sleepWallpaper { settings.lyricsOnNextLock = true }
+                fullScreen.open()
+            }
         )
     }
 
@@ -97,7 +127,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// Keeps the position fresh, and the cover's light following the music, while
     /// anything showing them is on screen.
     private func updateLiveUpdates() {
-        nowPlaying.setLiveUpdates(notchIsOpen || fullScreenIsOpen)
+        nowPlaying.setLiveUpdates(notchIsOpen || fullScreenIsOpen || lockPlayer.isVisible)
         updateAudioPulse()
     }
 
@@ -140,20 +170,30 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func observeChanges() {
         withObservationTracking {
             _ = nowPlaying.track?.id
+            _ = nowPlaying.isPlaying
             _ = spotifyAuth.status
             _ = settings.showMenuBarIcon
+            _ = settings.lyricsOnNextLock
+            _ = settings.sleepWallpaper
+            _ = settings.lyricsInFullScreen
         } onChange: { [weak self] in
             Task { @MainActor [weak self] in
                 guard let self else { return }
-                if notchIsOpen { playlists.refresh(for: nowPlaying.track) }
-                if spotifyAuth.status != spotifyStatus {
-                    spotifyStatus = spotifyAuth.status
-                    if spotifyStatus == .connected { nowPlaying.lookUpArtists(retry: true) }
-                }
-                updateStatusItem()
-                observeChanges()
+                self.applyChanges()
+                self.observeChanges()
             }
         }
+    }
+
+    private func applyChanges() {
+        updateLyrics()
+        lockPlayer.refresh()
+        if notchIsOpen { playlists.refresh(for: nowPlaying.track) }
+        if spotifyAuth.status != spotifyStatus {
+            spotifyStatus = spotifyAuth.status
+            if spotifyStatus == .connected { nowPlaying.lookUpArtists(retry: true) }
+        }
+        updateStatusItem()
     }
 
     // MARK: Settings
@@ -169,7 +209,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     contributions.forgetAccount()
                     playlists.refresh(for: nowPlaying.track, force: true)
                 },
-                showContributions: { [weak self] in self?.showContributions() }
+                showContributions: { [weak self] in self?.showContributions() },
+                lockPlayer: lockPlayer
             )
             let window = NSWindow(contentViewController: NSHostingController(rootView: view))
             window.title = "MusicNotch"
@@ -199,8 +240,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         contributionsWindow?.makeKeyAndOrderFront(nil)
     }
 
+    @objc private func toggleLockLyrics() {
+        settings.lyricsOnNextLock.toggle()
+    }
+
     private func updateStatusItem() {
+        lockItem.isHidden = !settings.sleepWallpaper
+        lockItem.state = settings.lyricsOnNextLock ? .on : .off
         guard settings.showMenuBarIcon else {
+            lockItem.menu?.removeItem(lockItem)
             if let statusItem { NSStatusBar.system.removeStatusItem(statusItem) }
             statusItem = nil
             return
@@ -211,6 +259,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         item.button?.image = NSImage(systemSymbolName: "music.note", accessibilityDescription: "MusicNotch")
         let menu = NSMenu()
         menu.addItem(withTitle: "Full Screen Player", action: #selector(toggleFullScreen), keyEquivalent: "").target = self
+        lockItem.target = self
+        menu.addItem(lockItem)
         menu.addItem(withTitle: "Spotify Contributions…", action: #selector(showContributions), keyEquivalent: "").target = self
         menu.addItem(withTitle: "Settings…", action: #selector(showSettings), keyEquivalent: ",").target = self
         menu.addItem(.separator())

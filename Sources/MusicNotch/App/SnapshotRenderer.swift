@@ -63,6 +63,38 @@ enum SnapshotRenderer {
             try? png.write(to: folder.appending(path: "\(name).png"))
         }
         renderContributions(into: folder)
+        renderLockPlayer(into: folder)
+    }
+
+    static func renderLockPlayer(into folder: URL) {
+        let cover = sampleArtwork()
+        let track = Track(id: "sample", title: "Dernier métro", artist: "Nuit claire",
+                          album: "Les heures bleues", duration: 226, source: .appleMusic)
+        let playback = PlaybackState(track: track, isPlaying: true, position: 83, sampledAt: .now)
+        let player = NowPlayingController()
+        player.showPreview(playback, artwork: cover)
+        // Render the real full-display layer as well as the cropped player previews.
+        let screen = CGSize(width: 1512, height: 982)
+        let backdrop = LockBackground(nowPlaying: player)
+            .frame(width: screen.width, height: screen.height)
+        if let image = ImageRenderer(content: backdrop).cgImage,
+           let png = NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:]) {
+            try? png.write(to: folder.appending(path: "lock-background.png"))
+        }
+        for (name, mode) in [("lock-compact", LockMode.compact), ("lock-cover", .cover)] {
+            let view = ZStack(alignment: .bottom) {
+                AlbumWash(nowPlaying: player)
+                LockPlayerView(nowPlaying: player, lyrics: LyricsController(), mode: mode, change: { _ in })
+                    .padding(.bottom, 36)
+            }
+            .frame(width: 520, height: 652)
+            .environment(\.isSnapshot, true)
+            let renderer = ImageRenderer(content: view)
+            renderer.scale = 2
+            guard let image = renderer.cgImage,
+                  let png = NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:]) else { continue }
+            try? png.write(to: folder.appending(path: "\(name).png"))
+        }
     }
 
     private static func renderContributions(into folder: URL) {

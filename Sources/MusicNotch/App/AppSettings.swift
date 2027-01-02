@@ -27,7 +27,18 @@ final class AppSettings {
         didSet { UserDefaults.standard.set(lyricsInFullScreen, forKey: Keys.lyricsInFullScreen) }
     }
 
+    /// A one-time choice consumed when the lock player first appears.
+    var lyricsOnNextLock = false
+
+    var sleepWallpaper: Bool {
+        didSet {
+            UserDefaults.standard.set(sleepWallpaper, forKey: Keys.sleepWallpaper)
+            if !sleepWallpaper { lyricsOnNextLock = false }
+        }
+    }
+
     private enum Keys {
+        static let sleepWallpaper = "sleepWallpaper"
         static let showSongBesideNotch = "showSongBesideNotch"
         static let showMenuBarIcon = "showMenuBarIcon"
         static let glowWithMusic = "glowWithMusic"
@@ -37,6 +48,7 @@ final class AppSettings {
 
     init() {
         let defaults = UserDefaults.standard
+        sleepWallpaper = defaults.bool(forKey: Keys.sleepWallpaper)
         defaults.register(defaults: [Keys.showSongBesideNotch: true, Keys.showMenuBarIcon: true, Keys.glowWithMusic: true, Keys.glowInFullScreen: true, Keys.lyricsInFullScreen: true])
         showSongBesideNotch = defaults.bool(forKey: Keys.showSongBesideNotch)
         showMenuBarIcon = defaults.bool(forKey: Keys.showMenuBarIcon)

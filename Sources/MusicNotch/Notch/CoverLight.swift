@@ -42,7 +42,10 @@ struct AlbumColorsBackground: View {
         return (0..<(Self.side * Self.side)).map { index in
             let row = index / Self.side, column = index % Self.side
             let base = (row + column * 2) % 4
-            let blend = (sin(t * 2 * .pi / (9 + Double(index % 5) * 1.7) + Double(index) * 1.9) + 1) / 2
+            // In steps with explicit types: as one expression it times out Swift 6.1's type checker.
+            let period: Double = 9 + Double(index % 5) * 1.7
+            let phase: Double = Double(index) * 1.9
+            let blend: Double = (sin(t * 2 * Double.pi / period + phase) + 1) / 2
             return palette[base].mix(with: palette[(base + 1) % 4], by: blend * 0.7)
         }
     }
