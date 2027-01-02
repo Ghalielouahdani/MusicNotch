@@ -34,8 +34,8 @@
   following along and lighting up the line being sung. Click a line to jump there. Show or
   hide them with the speech-bubble button or the L key. Lyrics come from
   [LRCLIB](https://lrclib.net), so the song's title and artist are sent there.
-- **[Musique sur l’écran verrouillé](#musique-sur-lécran-verrouillé).** Changez de morceau,
-  agrandissez la pochette ou suivez les paroles sans déverrouiller votre Mac.
+- **[Lock screen controls](#lock-screen-controls).** Skip tracks, expand the album cover
+  or follow synced lyrics without unlocking your Mac.
 - **Shuffle, repeat and volume.** Shuffle and repeat sit on either side of the controls and light
   up in the player's color when on. In Apple Music, a second click on repeat repeats just the song. The speaker on the right fills with the volume level: hover it to slide out a volume
   slider, or click it to mute.
@@ -73,58 +73,59 @@ scripts/build.sh --install
 The first time it runs, macOS asks whether MusicNotch may control Spotify or Music. Click
 **OK**. If you declined, turn it back on in **System Settings › Privacy & Security › Automation**.
 
-## Musique sur l’écran verrouillé
+## Lock screen controls
 
-Contrôlez Spotify ou Apple Music sans déverrouiller votre Mac. Si aucun morceau ne joue
-au moment du verrouillage, votre écran habituel reste visible.
+When you lock your Mac while a song is playing in Spotify or Apple Music, MusicNotch
+shows a compact player over your wallpaper. If playback is paused or stopped, you see
+your usual lock screen.
 
 <p align="center">
-  <img src="docs/lock-screen.png" width="760" alt="Vue plein écran avec l’heure en haut, la pochette et les commandes à gauche, et les paroles synchronisées à droite">
+  <img src="docs/lock-screen.png" width="760" alt="Full-screen player with a clock above the album cover, playback controls and synced lyrics">
 </p>
 
-### Activer les commandes
+### Set up the player
 
-1. Lancez un morceau dans Spotify ou Apple Music.
-2. Dans la barre des menus, ouvrez **♪ → Settings…** et activez **Lecteur sur l’écran verrouillé**.
-3. Cliquez sur **Aperçu** pour essayer les commandes ou appuyez sur **Contrôle + Commande + Q**
-   pour verrouiller votre Mac.
+1. Play a song in Spotify or Apple Music.
+2. Open **♪ → Settings…** in the menu bar. Turn on the switch next to the preview button,
+   just above the **Apple Music** section.
+3. Click the preview button to try the controls, or press **Control–Command–Q** to lock your Mac.
 
-### Passer du mini-lecteur au plein écran
+### Switch between views
 
-Cliquez sur la pochette pour l’agrandir. Un dégradé aux couleurs de l’album remplit l’écran
-et l’heure reste visible en haut. Cliquez à nouveau sur la pochette pour revenir au mini-lecteur.
+Click the album cover to expand it. A gradient in the album’s colors fills the screen,
+with the clock at the top. Click the cover again to return to the compact player.
+Your wallpaper stays unchanged.
 
-| Action | Commande |
+| Control | Action |
 | --- | --- |
-| Changer de morceau | Les boutons Précédent et Suivant |
-| Mettre en pause ou reprendre la lecture | Le bouton central |
-| Avancer ou reculer dans le morceau | La barre de progression, par clic ou glissement |
-| Couper ou rétablir le son | L’icône du haut-parleur |
-| Afficher ou masquer les paroles | L’icône en forme de bulle |
+| Previous and next | Skip to the previous or next track. |
+| Play and pause | Pause or resume playback. |
+| Progress bar | Click or drag to jump to a different part of the song. |
+| Speaker | Mute or restore the sound. |
+| Speech bubble | Show or hide lyrics beside the cover. Synced lyrics follow the song when available. |
 
-### Afficher les paroles dès le verrouillage
+To see the macOS sign-in controls, move the pointer to the bottom center of the screen
+or start typing. The player disappears when you unlock your Mac.
 
-Dans le menu **♪**, choisissez **Plein écran avec paroles au prochain verrouillage**.
-L’option se désactive après utilisation. Les paroles s’affichent à côté de la pochette
-et défilent au rythme de la musique lorsqu’une version synchronisée est disponible.
+### Show lyrics the next time you lock your Mac
 
-Vous pouvez aussi cliquer sur la pochette dans l’encoche pour ouvrir cette vue immédiatement
-et la retrouver au prochain verrouillage. Un clic sur le titre ouvre Spotify ou Apple Music.
+In **Settings…**, turn on the second switch in the lock screen section. This choice
+resets the next time the player appears on your lock screen.
 
-Pour revenir à l’écran de déverrouillage de macOS, déplacez le pointeur vers le bas de l’écran,
-au centre, ou commencez à taper au clavier. Votre fond d’écran reste inchangé.
+You can also click the cover in the open notch to see full-screen lyrics immediately
+and use that view the next time you lock your Mac. Click the song title to open Spotify
+or Apple Music.
 
-> **Confidentialité** — Cette fonction est désactivée par défaut. Une fois activée, toute
-> personne devant le Mac verrouillé peut voir le morceau et contrôler la lecture.
-> Pour obtenir les paroles, MusicNotch transmet à [LRCLIB](https://lrclib.net) le titre,
-> le nom de l’artiste, l’album et, si elle est connue, la durée du morceau.
+> **Privacy.** Lock screen controls are off by default. Once enabled, anyone at your
+> locked Mac can see the track and control playback. To find lyrics, MusicNotch sends
+> the title, artist, album and, when available, track duration to [LRCLIB](https://lrclib.net).
 
 <details>
-<summary>Compatibilité avec macOS</summary>
+<summary>macOS compatibility</summary>
 
-Une session utilisateur doit être ouverte. L’affichage repose sur des API privées de SkyLight
-qui peuvent évoluer avec macOS. Pour réduire le lecteur, MusicNotch mesure le temps écoulé
-depuis la dernière frappe sans lire les touches utilisées.
+The player requires a signed-in user session and relies on private SkyLight APIs that
+may change between macOS releases. MusicNotch checks keyboard idle time to collapse
+the player without reading individual keystrokes.
 
 </details>
 
@@ -187,7 +188,7 @@ in `~/Library/Caches/com.ghalielouahdani.MusicNotch/` and re-read only when it c
 | --- | --- |
 | `Sources/MusicNotch/Notch` | The floating panel, hover tracking, the notch shape and every notch view |
 | `Sources/MusicNotch/Media` | Spotify and Music notifications, AppleScript controls and live playback updates |
-| `Sources/MusicNotch/Sleep` | Gestion du verrouillage et du réveil, vues du lecteur et placement des fenêtres avec SkyLight |
+| `Sources/MusicNotch/Sleep` | Lock and wake events, player views and SkyLight window placement |
 | `Sources/MusicNotch/Playlists` | A shared playlist interface and the Apple Music implementation |
 | `Sources/MusicNotch/Spotify` | PKCE login, loopback listener, Keychain, Web API client, playlist index |
 | `Sources/MusicNotch/Contributions` | Spotify activity from playlist and Liked Songs dates, the yearly grid and its window |
@@ -214,4 +215,4 @@ permissions across rebuilds; otherwise it signs ad hoc.
 Inspired by [boring.notch](https://github.com/TheBoredTeam/boring.notch). MusicNotch is a separate,
 from-scratch app focused on getting songs into playlists.
 
-Le placement des fenêtres sur l’écran verrouillé s’appuie sur les API de SkyLight décrites dans [SkyLightWindow](https://github.com/Lakr233/SkyLightWindow).
+Lock screen window placement uses the SkyLight APIs described by [SkyLightWindow](https://github.com/Lakr233/SkyLightWindow).
