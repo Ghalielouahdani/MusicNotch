@@ -82,7 +82,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func updateLyrics() {
         let playerNeedsLyrics = fullScreenIsOpen && settings.lyricsInFullScreen
         let lockNeedsLyrics = lockPlayer.showsLyrics || (settings.sleepWallpaper && settings.lyricsOnNextLock)
-        lyrics.request(playerNeedsLyrics || lockNeedsLyrics ? nowPlaying.track : nil)
+        var track = playerNeedsLyrics || lockNeedsLyrics ? nowPlaying.track : nil
+        // Spotify's scripting interface only returns the lead artist. Include the
+        // full credits as soon as they are available, without waiting for login.
+        if track?.source == .spotify { track?.artist = nowPlaying.artistName }
+        lyrics.request(track)
     }
 
     // MARK: Notch
@@ -170,6 +174,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func observeChanges() {
         withObservationTracking {
             _ = nowPlaying.track?.id
+            _ = nowPlaying.artistName
             _ = nowPlaying.isPlaying
             _ = spotifyAuth.status
             _ = settings.showMenuBarIcon

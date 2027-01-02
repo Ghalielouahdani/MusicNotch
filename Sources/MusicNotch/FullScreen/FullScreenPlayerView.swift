@@ -30,7 +30,7 @@ struct FullScreenPlayerView: View {
                     player(track: track, coverSide: coverSide)
                         .frame(maxWidth: .infinity)
                     if showsLyrics {
-                        LyricsPanel(lyrics: lyrics, nowPlaying: nowPlaying)
+                        LyricsPanel(lyrics: lyrics, nowPlaying: nowPlaying, exitFullScreen: close)
                             .frame(width: proxy.size.width * 0.46)
                             .padding(.trailing, proxy.size.width * 0.04)
                             .transition(.opacity.combined(with: .offset(x: 60)))

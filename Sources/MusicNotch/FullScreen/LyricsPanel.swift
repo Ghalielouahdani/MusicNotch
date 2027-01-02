@@ -5,6 +5,7 @@ import SwiftUI
 struct LyricsPanel: View {
     let lyrics: LyricsController
     let nowPlaying: NowPlayingController
+    var exitFullScreen: (() -> Void)? = nil
 
     var body: some View {
         Group {
@@ -13,8 +14,28 @@ struct LyricsPanel: View {
                 ProgressView()
                     .environment(\.colorScheme, .dark)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
+            case .retrying:
+                message("Lyrics aren't loading. Trying again…")
             case .missing:
-                message("No lyrics for this song")
+                VStack(spacing: 18) {
+                    Text("No matching lyrics on LRCLIB")
+                        .font(.system(size: 22, weight: .semibold))
+                        .foregroundStyle(.white.opacity(0.75))
+                    HStack(spacing: 12) {
+                        Button("Try Again", systemImage: "arrow.clockwise", action: lyrics.retry)
+                        // Only the unlocked full-screen player can open another app.
+                        if let exitFullScreen, let source = nowPlaying.track?.source,
+                           let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: source.bundleID) {
+                            Button("Open \(source.displayName)", systemImage: "arrow.up.right") {
+                                exitFullScreen()
+                                NSWorkspace.shared.openApplication(at: url, configuration: .init())
+                            }
+                        }
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.large)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
             case .loaded(.instrumental):
                 message("Instrumental")
             case .loaded(.plain(let text)):
