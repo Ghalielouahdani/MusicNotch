@@ -60,7 +60,7 @@ final class SpotifyAuth {
     var clientID: String {
         didSet { UserDefaults.standard.set(clientID, forKey: "spotifyClientID") }
     }
-    private(set) var status: Status
+    private(set) var status: Status = .disconnected
     private(set) var lastError: String?
     private(set) var grantedScopes: Set<String> = []
 
@@ -70,15 +70,29 @@ final class SpotifyAuth {
     }
 
     @ObservationIgnored private var tokens: SpotifyTokens?
+    @ObservationIgnored private var restoreTask: Task<Void, Never>?
     @ObservationIgnored private var refreshTask: Task<SpotifyTokens, Error>?
     @ObservationIgnored private var server: LoopbackServer?
 
     init() {
         clientID = UserDefaults.standard.string(forKey: "spotifyClientID") ?? ""
-        let stored = Keychain.read(SpotifyTokens.self, account: "spotify")
-        tokens = stored
-        status = stored == nil ? .disconnected : .connected
-        grantedScopes = Self.scopeSet(stored?.scope)
+    }
+
+    /// A Keychain confirmation after an ad-hoc rebuild can take minutes. Local
+    /// transport controls don't need a Web API token and should start immediately.
+    func restoreSession() {
+        guard restoreTask == nil, status == .disconnected else { return }
+        restoreTask = Task { [weak self] in
+            let saved = await Task.detached(priority: .utility) {
+                Keychain.read(SpotifyTokens.self, account: "spotify")
+            }.value
+            guard let self, !Task.isCancelled else { return }
+            restoreTask = nil
+            guard let saved, status == .disconnected else { return }
+            tokens = saved
+            grantedScopes = Self.scopeSet(saved.scope)
+            status = .connected
+        }
     }
 
     func connect() async {
@@ -88,6 +102,8 @@ final class SpotifyAuth {
             return
         }
         guard status != .connecting else { return }
+        restoreTask?.cancel()
+        restoreTask = nil
         status = .connecting
         lastError = nil
 
@@ -153,6 +169,8 @@ final class SpotifyAuth {
     }
 
     func disconnect() {
+        restoreTask?.cancel()
+        restoreTask = nil
         tokens = nil
         grantedScopes = []
         Keychain.delete(account: "spotify")

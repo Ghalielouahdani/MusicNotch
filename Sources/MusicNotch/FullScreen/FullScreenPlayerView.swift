@@ -75,6 +75,9 @@ struct FullScreenPlayerView: View {
         .onContinuousHover { phase in
             if case .active = phase { revealControls() }
         }
+        .onChange(of: settings.lyricsInFullScreen) { _, visible in
+            if settings.sleepWallpaper { settings.lyricsOnNextLock = visible }
+        }
         .onAppear(perform: revealControls)
         .onDisappear { hideTask?.cancel() }
     }
@@ -84,6 +87,11 @@ struct FullScreenPlayerView: View {
             Spacer(minLength: 0)
             ArtworkView(image: nowPlaying.artwork, cornerRadius: coverSide * 0.04)
                 .frame(width: coverSide, height: coverSide)
+                .contentShape(Rectangle())
+                .onTapGesture(perform: close)
+                .accessibilityAddTraits(.isButton)
+                .accessibilityLabel("Fermer le plein écran")
+                .accessibilityAction { close() }
                 .shadow(color: .black.opacity(0.35), radius: 40, y: 18)
                 .background {
                     if showsGlow {

@@ -34,6 +34,8 @@
   following along and lighting up the line being sung. Click a line to jump there. Show or
   hide them with the speech-bubble button or the L key. Lyrics come from
   [LRCLIB](https://lrclib.net), so the song's title and artist are sent there.
+- **[Lock screen player](#lock-screen-player).** Control playback while your Mac is locked.
+  Click the cover to expand it or the speech bubble to show synced lyrics.
 - **Shuffle, repeat and volume.** Shuffle and repeat sit on either side of the controls and light
   up in the player's color when on. In Apple Music, a second click on repeat repeats just the song. The speaker on the right fills with the volume level: hover it to slide out a volume
   slider, or click it to mute.
@@ -70,6 +72,36 @@ scripts/build.sh --install
 
 The first time it runs, macOS asks whether MusicNotch may control Spotify or Music. Click
 **OK**. If you declined, turn it back on in **System Settings › Privacy & Security › Automation**.
+
+## Lock screen player
+
+<p align="center">
+  <img src="docs/lock-screen.png" width="760" alt="MusicNotch showing a clock, album art, playback controls and synced lyrics on a full-screen gradient">
+</p>
+
+1. Play a song in Spotify or Apple Music.
+2. Open **♪ → Settings…** and turn on **Lecteur sur l’écran verrouillé**. Click **Aperçu**
+   to try the controls without locking your Mac.
+3. Press **Control–Command–Q** to lock the screen. If nothing is playing when you lock
+   your Mac, you’ll see your usual lock screen.
+
+Click the small cover to fill the screen with the album’s colors and a 24-hour clock.
+Click it again to return to the compact player. You can skip tracks, pause, resume,
+mute or drag the progress bar to seek. The speech bubble shows lyrics beside the cover.
+
+To start with lyrics next time, choose **♪ → Plein écran avec paroles au prochain verrouillage**.
+Clicking the cover in the open notch also opens full-screen lyrics and selects that view
+for the next lock. Click the song title to open Spotify or Music instead.
+
+Move the pointer to the bottom center of the screen or start typing to reveal the macOS
+login controls. MusicNotch leaves your wallpaper unchanged and closes the player on unlock.
+
+> **Privacy.** This feature is off by default. Anyone at your locked Mac can see the song
+> and use the controls. Requesting lyrics sends song details to [LRCLIB](https://lrclib.net).
+> MusicNotch checks keyboard idle time to collapse the player without reading keystrokes.
+
+The player requires a signed-in session and uses private SkyLight APIs that can change
+between macOS releases.
 
 ## Apple Music
 
@@ -129,7 +161,8 @@ in `~/Library/Caches/com.ghalielouahdani.MusicNotch/` and re-read only when it c
 | Folder | What's inside |
 | --- | --- |
 | `Sources/MusicNotch/Notch` | The floating panel, hover tracking, the notch shape and every notch view |
-| `Sources/MusicNotch/Media` | Now-playing state from Spotify and Music: AppleScript plus their change notifications, no polling |
+| `Sources/MusicNotch/Media` | Spotify and Music notifications, AppleScript controls and live playback updates |
+| `Sources/MusicNotch/Sleep` | Lock and wake events, player views and SkyLight window placement |
 | `Sources/MusicNotch/Playlists` | A shared playlist interface and the Apple Music implementation |
 | `Sources/MusicNotch/Spotify` | PKCE login, loopback listener, Keychain, Web API client, playlist index |
 | `Sources/MusicNotch/Contributions` | Spotify activity from playlist and Liked Songs dates, the yearly grid and its window |
@@ -138,7 +171,7 @@ in `~/Library/Caches/com.ghalielouahdani.MusicNotch/` and re-read only when it c
 Useful flags while hacking on it:
 
 ```sh
-build/MusicNotch.app/Contents/MacOS/MusicNotch --snapshot /tmp/shots   # render every notch state and the contributions window to PNG
+build/MusicNotch.app/Contents/MacOS/MusicNotch --snapshot /tmp/shots   # render notch, lock screen and contributions previews to PNG
 build/MusicNotch.app/Contents/MacOS/MusicNotch --check-scripts         # compile every AppleScript, run none
 build/MusicNotch.app/Contents/MacOS/MusicNotch --pin-open              # keep the notch open
 /usr/bin/log stream --predicate 'subsystem == "com.ghalielouahdani.MusicNotch"' --level info
@@ -155,3 +188,5 @@ permissions across rebuilds; otherwise it signs ad hoc.
 
 Inspired by [boring.notch](https://github.com/TheBoredTeam/boring.notch). MusicNotch is a separate,
 from-scratch app focused on getting songs into playlists.
+
+Lock screen window placement uses the SkyLight space interface described by [SkyLightWindow](https://github.com/Lakr233/SkyLightWindow).

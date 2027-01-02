@@ -22,7 +22,7 @@ struct OpenNotchView: View {
                 .padding(.horizontal, 30)
 
             HStack(alignment: .top, spacing: 22) {
-                NowPlayingSection(nowPlaying: nowPlaying, pulse: pulse, openPlayer: actions.openPlayer)
+                NowPlayingSection(nowPlaying: nowPlaying, pulse: pulse, openPlayer: actions.openPlayer, openFullScreen: actions.openFullScreen)
                     .frame(width: 314)
                 PlaylistSection(model: model, playlists: playlists, track: nowPlaying.track, isPlaying: nowPlaying.isPlaying, actions: actions)
             }
@@ -161,11 +161,12 @@ struct NowPlayingSection: View {
     let nowPlaying: NowPlayingController
     let pulse: AudioPulse
     let openPlayer: () -> Void
+    let openFullScreen: () -> Void
 
     var body: some View {
         let track = nowPlaying.track
         HStack(alignment: .top, spacing: 14) {
-            Button(action: openPlayer) {
+            Button(action: openFullScreen) {
                 ArtworkView(image: nowPlaying.artwork, cornerRadius: 12)
                     .frame(width: 96, height: 96)
                     .background {
@@ -184,14 +185,20 @@ struct NowPlayingSection: View {
                     .animation(.spring(response: 0.45, dampingFraction: 0.82), value: nowPlaying.isPlaying)
             }
             .buttonStyle(PressableStyle(scale: 0.96))
-            .help(track.map { "Open \($0.source.displayName)" } ?? "")
+            .help("Plein écran avec paroles")
+            .accessibilityLabel("Plein écran avec paroles")
             .disabled(track == nil)
 
             VStack(alignment: .leading, spacing: 0) {
-                Text(track?.title ?? "Nothing playing")
-                    .font(.system(size: 14, weight: .semibold))
-                    .foregroundStyle(.white)
-                    .lineLimit(1)
+                Button(action: openPlayer) {
+                    Text(track?.title ?? "Nothing playing")
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundStyle(.white)
+                        .lineLimit(1)
+                }
+                .buttonStyle(.plain)
+                .disabled(track == nil)
+                .help(track.map { "Open \($0.source.displayName)" } ?? "")
                 Text(subtitle(for: track))
                     .font(.system(size: 12))
                     .foregroundStyle(.white.opacity(0.55))
@@ -1172,7 +1179,7 @@ private struct EdgeFadingScroll<Content: View>: View {
     }
 }
 
-private func formatDuration(_ seconds: TimeInterval) -> String {
+func formatDuration(_ seconds: TimeInterval) -> String {
     let total = max(0, Int(seconds.rounded(.down)))
     return String(format: "%d:%02d", total / 60, total % 60)
 }

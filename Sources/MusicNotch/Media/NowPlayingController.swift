@@ -342,12 +342,11 @@ final class NowPlayingController {
         let key = track.map { "\($0.source.rawValue):\($0.id):\($0.title)" }
         guard key != artworkTrackID else { return }
         artworkTrackID = key
-        guard let track else {
-            artwork = nil
-            accentColor = nil
-            palette = []
-            return
-        }
+        // Don't pair the previous cover with a new song while its image loads.
+        artwork = nil
+        accentColor = nil
+        palette = []
+        guard let track else { return }
         Task {
             let image: NSImage? = switch track.source {
             case .spotify:

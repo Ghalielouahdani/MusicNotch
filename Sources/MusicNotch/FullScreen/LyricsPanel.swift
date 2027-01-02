@@ -36,9 +36,6 @@ struct LyricsPanel: View {
             )
         }
         .animation(.easeOut(duration: 0.25), value: lyrics.state)
-        .task(id: nowPlaying.track.map(LyricsController.key(for:))) {
-            await lyrics.load(for: nowPlaying.track)
-        }
     }
 
     private func message(_ text: String) -> some View {

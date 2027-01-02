@@ -7,6 +7,8 @@ struct SettingsView: View {
     @Bindable var auth: SpotifyAuth
     let disconnectSpotify: () -> Void
     var showContributions: () -> Void = {}
+    let lockPlayer: LockPlayerController
+    @State private var showingPreview = false
 
     var body: some View {
         Form {
@@ -20,6 +22,24 @@ struct SettingsView: View {
                         .font(.footnote)
                         .foregroundStyle(.secondary)
                 }
+            }
+
+            Section {
+                HStack {
+                    Toggle("Lecteur sur l’écran verrouillé", isOn: $settings.sleepWallpaper)
+                    Spacer()
+                    Button("Aperçu") { showingPreview = true }
+                        .disabled(lockPlayer.nowPlaying.track == nil)
+                        .popover(isPresented: $showingPreview) {
+                            LockPreview(player: lockPlayer, mode: settings.lyricsOnNextLock ? .lyrics : .compact)
+                        }
+                }
+                Toggle("Plein écran avec paroles au prochain verrouillage", isOn: $settings.lyricsOnNextLock)
+                    .disabled(!settings.sleepWallpaper)
+            } footer: {
+                Text("Clique sur la pochette pour l’agrandir. Toute personne devant le Mac verrouillé peut contrôler la lecture. Les paroles utilisent LRCLIB.")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
             }
 
             Section("Apple Music") {

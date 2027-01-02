@@ -38,7 +38,7 @@ final class FullScreenWindowController {
     private let nowPlaying: NowPlayingController
     private let pulse: AudioPulse
     private let settings: AppSettings
-    private let lyrics = LyricsController()
+    private let lyrics: LyricsController
     private var window: FullScreenWindow?
 
     var onOpen: () -> Void = {}
@@ -46,10 +46,11 @@ final class FullScreenWindowController {
 
     var isOpen: Bool { window != nil }
 
-    init(nowPlaying: NowPlayingController, pulse: AudioPulse, settings: AppSettings) {
+    init(nowPlaying: NowPlayingController, pulse: AudioPulse, settings: AppSettings, lyrics: LyricsController) {
         self.nowPlaying = nowPlaying
         self.pulse = pulse
         self.settings = settings
+        self.lyrics = lyrics
     }
 
     func toggle() {
